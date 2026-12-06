@@ -61,7 +61,7 @@ func main() {
 
 	demo := flag.Bool("demo", false, "fill the demo account with example projects and history, then stream one device live")
 	history := flag.Bool("history", false, "fill the history account with months of hypothetical history for a family home and a farm (writes to the dev database)")
-	historyMonths := flag.Int("months", 6, "history mode: full months of history before the current month (which is included so far)")
+	historyMonths := flag.Int("months", 6, "history and demo modes: full months of history before the current month (which is included so far)")
 	demoLive := flag.Bool("demo-live", true, "demo mode: keep streaming the first project's inverter afterwards (Ctrl-C to stop)")
 	key := flag.String("key", "", "device mode: stream readings to the device with this key")
 	backfill := flag.Duration("backfill", 0, "device mode: first upload this much history (at most 7 days)")
@@ -121,7 +121,7 @@ func main() {
 				db = nil
 			}
 		}
-		live, err := demoMode(c, db, tz, *seed, *web, *mailpit, e, p)
+		live, err := demoMode(c, db, tz, *seed, *web, *mailpit, e, p, *historyMonths)
 		if err != nil {
 			fail("%v", err)
 		}

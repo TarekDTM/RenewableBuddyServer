@@ -33,7 +33,7 @@ type liveDevice struct {
 	sim *sim
 }
 
-func demoMode(c *client, db *devDB, tz *time.Location, seed int64, web, mailpit, email, password string) ([]liveDevice, error) {
+func demoMode(c *client, db *devDB, tz *time.Location, seed int64, web, mailpit, email, password string, months int) ([]liveDevice, error) {
 	fmt.Printf("Signing in as %s\n", email)
 	if err := c.signIn(email, password, mailpit); err != nil {
 		return nil, err
@@ -115,7 +115,7 @@ func demoMode(c *client, db *devDB, tz *time.Location, seed int64, web, mailpit,
 		{title: "Home – Nasr City", body: homeBody, site: &home,
 			weather: []string{"sunny", "sunny", "cloudy", "sunny", "overcast", "sunny", "sunny"},
 			history: 7*24*time.Hour - 10*time.Minute, step: 5 * time.Minute, liveName: "Roof inverter", live: true,
-			note: "tiered tariff, battery, a week of history, no board (health uses the typical year); streams live"},
+			note: "tiered tariff, battery, months of history, no board (health uses the typical year); streams live"},
 		{title: "Monitored roof – Maadi", body: map[string]any{"site_type": "residential", "monthly_bill": "1400",
 			"flat_electricity_rate": "1.55", "latitude": 29.96, "longitude": 31.26, "system_kwp": "6",
 			"daily_load_kwh": "16"},
@@ -164,28 +164,56 @@ func demoMode(c *client, db *devDB, tz *time.Location, seed int64, web, mailpit,
 			continue
 		}
 		uid := fmt.Sprintf("DEMO-%d-%d", p.ID, time.Now().Unix())
-		_, key, err := c.createDevice(p.ID, uid, dp.liveName)
+		dev, key, err := c.createDevice(p.ID, uid, dp.liveName)
 		if err != nil {
 			return nil, err
 		}
+		lat, lon := dp.body["latitude"].(float64), dp.body["longitude"].(float64)
+		yield := apiYield(c, lat, lon)
+		now := time.Now()
+
+		// The months before the recent readings, so the savings chart and
+		// totals cover real months. The API refuses readings over 7 days
+		// old, so these go straight into the dev database, every 15 min,
+		// with weather drawn from each month's share of cloudy days.
+		older := 0
+		if db != nil && months > 0 {
+			start := time.Date(now.In(tz).Year(), now.In(tz).Month(), 1, 0, 0, 0, 0, tz).AddDate(0, -months, 0)
+			end := now.Add(-dp.history).Add(-15 * time.Minute)
+			if end.After(start) {
+				hs := *dp.site
+				hs.Weather = egyptWeather(now.Year(), tz, int(seed)+i)
+				hsim := newSim(hs, yield, tz, seed+int64(i))
+				hsim.lat, hsim.lon = lat, lon
+				past := hsim.series(end, end.Sub(start), 15*time.Minute, nil)
+				if err := db.insertReadings(dev.ID, past); err != nil {
+					return nil, fmt.Errorf("history for %q: %w", dp.title, err)
+				}
+				older = len(past)
+			}
+		}
+
 		s := *dp.site
 		s.Weather = dp.weather
-		lat, lon := dp.body["latitude"].(float64), dp.body["longitude"].(float64)
-		sm := newSim(s, apiYield(c, lat, lon), tz, seed+int64(i))
+		sm := newSim(s, yield, tz, seed+int64(i))
 		sm.lat, sm.lon = lat, lon
-		rs := sm.series(time.Now(), dp.history, dp.step, nil)
+		rs := sm.series(now, dp.history, dp.step, nil)
 		for j := 0; j < len(rs); j += 500 {
 			status, _, _, raw, err := c.upload(key, map[string]any{"readings": rs[j:min(j+500, len(rs))]})
 			if err != nil || status != 200 {
 				return nil, fmt.Errorf("uploading to %q: status %d %v %s", dp.title, status, err, trimmed(raw))
 			}
 		}
-		fmt.Printf("%-26s %d readings\n", dp.title, len(rs))
+		fmt.Printf("%-26s %d readings this week, %d before\n", dp.title, len(rs), older)
 		if dp.live {
 			live = append(live, liveDevice{key: key, sim: sm})
 		}
 		if db != nil {
-			if err := db.refresh(rs[0].RecordedAt); err != nil {
+			from := rs[0].RecordedAt
+			if older > 0 {
+				from = time.Date(now.In(tz).Year(), now.In(tz).Month(), 1, 0, 0, 0, 0, tz).AddDate(0, -months, 0)
+			}
+			if err := db.refresh(from); err != nil {
 				fmt.Printf("Aggregate refresh failed (%v); history appears within the hour.\n", err)
 			}
 		}

@@ -458,6 +458,10 @@ with seven example projects covering every state of the web app:
 - under-performing panels without a board;
 - a planned site with no devices, and one with no location.
 
+Each site with a device gets the last week through the API, and the six full months before it
+(`-months`) written straight into the development database, so the savings chart and totals cover
+real months. Without the database (`-db none`) only the last week is there.
+
 It then keeps two of the devices streaming live until Ctrl-C (`-demo-live=false` stops after
 seeding). Re-running it replaces the account's projects. The demo account is also given admin
 access, so it can sign in to the admin dashboard.
