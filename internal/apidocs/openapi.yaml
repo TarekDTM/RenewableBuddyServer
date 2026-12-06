@@ -1322,6 +1322,11 @@ components:
         is_active: { type: boolean }
         last_seen_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
+        battery_capacity_kwh:
+          type: number
+          nullable: true
+          description: The battery's usable capacity, as the inverter last reported it; null until it does
+        battery_capacity_reported_at: { type: string, format: date-time, nullable: true }
     DeviceWithKey:
       type: object
       properties:
@@ -1343,6 +1348,15 @@ components:
         pv_power_watts: { type: number, minimum: 0, nullable: true }
         battery_soc_pct: { type: number, minimum: 0, maximum: 100, nullable: true }
         battery_voltage_v: { type: number, nullable: true }
+        battery_capacity_kwh:
+          type: number
+          exclusiveMinimum: true
+          minimum: 0
+          maximum: 2000
+          nullable: true
+          description: >-
+            The battery bank's usable capacity as the inverter reports it. Not stored with the
+            reading: the device keeps the newest value (see Device.battery_capacity_kwh).
         load_power_watts: { type: number, minimum: 0, nullable: true }
         grid_power_watts: { type: number, nullable: true, description: Positive when importing, negative when exporting }
         panel_temp_c: { type: number, minimum: -40, maximum: 120, nullable: true, description: Monitoring board only }
@@ -1363,6 +1377,10 @@ components:
           properties:
             device_id: { type: integer, format: int64 }
             device_name: { type: string, nullable: true }
+            battery_stored_kwh:
+              type: number
+              nullable: true
+              description: Energy left in the battery, battery_soc_pct × the device's reported capacity
         - $ref: "#/components/schemas/Reading"
     TelemetryPoint:
       type: object

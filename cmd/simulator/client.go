@@ -130,6 +130,7 @@ type device struct {
 	DeviceUID  string     `json:"device_uid"`
 	IsActive   bool       `json:"is_active"`
 	LastSeenAt *time.Time `json:"last_seen_at"`
+	Capacity   *float64   `json:"battery_capacity_kwh"`
 }
 
 type point struct {
@@ -144,6 +145,7 @@ type point struct {
 type latestReading struct {
 	DeviceID int64 `json:"device_id"`
 	reading
+	Stored *float64 `json:"battery_stored_kwh"`
 }
 
 type savingsMonth struct {

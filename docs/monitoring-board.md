@@ -15,8 +15,10 @@ of this contract.
 | `strings[].current_a` | A | DC current of each string: Hall-effect sensor around the string's positive lead | ±1% at mid-range |
 | `pv_power_watts` | W | Inverter AC output, read from the inverter (usually RS485/Modbus) | as the inverter reports |
 
-The existing fields (`battery_soc_pct`, `battery_voltage_v`, `load_power_watts`,
-`grid_power_watts`) are unchanged and optional. Send only the sensors the board has; leave the
+The existing fields (`battery_soc_pct`, `battery_voltage_v`, `battery_capacity_kwh`,
+`load_power_watts`, `grid_power_watts`) are unchanged and optional. `battery_capacity_kwh` is the
+battery bank's usable capacity, read from the inverter's or BMS's registers; the API keeps the
+newest value on the device and uses it to turn the charge into kWh. Send only the sensors the board has; leave the
 others out.
 
 Strings are numbered from 1 on each board, and the numbering must stay the same for the life of the

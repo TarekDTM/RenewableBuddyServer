@@ -48,6 +48,21 @@ func (app *application) ingestTelemetryHandler(w http.ResponseWriter, r *http.Re
 		app.serverErrorResponse(w, r, err)
 		return
 	}
+	// Keep the newest battery capacity the inverter reported.
+	var capacity *data.Reading
+	for i := range input.Readings {
+		rd := &input.Readings[i]
+		if rd.BatteryCapacityKWh != nil && (capacity == nil || rd.RecordedAt.After(capacity.RecordedAt)) {
+			capacity = rd
+		}
+	}
+	if capacity != nil {
+		err := app.models.Devices.SetBatteryCapacity(r.Context(), device.ID, *capacity.BatteryCapacityKWh, capacity.RecordedAt)
+		if err != nil {
+			app.serverErrorResponse(w, r, err)
+			return
+		}
+	}
 	if err := app.models.Devices.TouchLastSeen(r.Context(), device.ID); err != nil {
 		app.serverErrorResponse(w, r, err)
 		return

@@ -239,6 +239,15 @@ and at least one of `pv_power_watts`, `battery_soc_pct`, `battery_voltage_v`, `l
 and `grid_power_watts` (positive when importing, negative when exporting). Re-sending a reading
 with the same timestamp is ignored, so a device can safely retry.
 
+**Battery capacity.** A hybrid inverter that knows its battery bank sends `battery_capacity_kwh`
+(the usable capacity, above 0 and up to 2000) in its readings; most can read it from the battery's
+BMS or from their own settings. It isn't stored with each reading: the device keeps the value
+from the newest reading that had it (a late backfill doesn't overwrite a newer one), in
+`battery_capacity_kwh` and `battery_capacity_reported_at` on the device. The latest reading then
+gives `battery_stored_kwh`, the charge times that capacity, and the web app shows "6.1 of 10 kWh
+stored". A site whose inverter doesn't report it shows the charge in % only. Sending it once a
+day is enough; sending it in every reading is fine too.
+
 The monitoring board on the inverter also sends `irradiance_wm2` (sunlight on the panel plane),
 `panel_temp_c` and `strings` (each string's DC `voltage_v` and `current_a`). See
 [docs/monitoring-board.md](docs/monitoring-board.md) for what it must measure, how to send it, and

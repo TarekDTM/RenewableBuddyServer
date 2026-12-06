@@ -215,5 +215,15 @@ func (d *devDB) insertReadings(deviceID int64, rs []reading) error {
 			return err
 		}
 	}
+	// As the API does on upload: the device keeps the newest capacity reported.
+	for i := len(rs) - 1; i >= 0; i-- {
+		if rs[i].Capacity != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_, err := d.db.ExecContext(ctx, `UPDATE devices SET battery_capacity_kwh = $2,
+				battery_capacity_reported_at = $3 WHERE id = $1`, deviceID, *rs[i].Capacity, rs[i].RecordedAt)
+			cancel()
+			return err
+		}
+	}
 	return nil
 }

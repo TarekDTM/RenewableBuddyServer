@@ -70,8 +70,11 @@ func (e *env) runStandard(r *run, s standard) (project, store, savingsReport, er
 var batterySite = site{KWp: 4, Weather: []string{"sunny"}, BatteryKWh: 10, Sensors: allSensors}
 
 func sunnyDay(e *env, r *run) error {
-	_, _, rep, err := e.runStandard(r, standard{site: batterySite, span: 24 * time.Hour, step: time.Minute})
+	p, _, rep, err := e.runStandard(r, standard{site: batterySite, span: 24 * time.Hour, step: time.Minute})
 	if err != nil {
+		return err
+	}
+	if err := e.checkCapacity(r, p, batterySite.BatteryKWh); err != nil {
 		return err
 	}
 	t := rep.Total
@@ -137,6 +140,35 @@ func noBattery(e *env, r *run) error {
 		}
 	}
 	r.check("no battery values in the chart", len(pts) > 0 && withSOC == 0, "%d of %d buckets have a battery value", withSOC, len(pts))
+	return e.checkCapacity(r, p, 0)
+}
+
+// checkCapacity checks the battery capacity the inverter reported reached
+// the device, and that the latest reading turns the charge into kWh with
+// it. want 0 means no battery: both stay null.
+func (e *env) checkCapacity(r *run, p project, want float64) error {
+	devs, err := e.c.devices(p.ID)
+	if err != nil {
+		return err
+	}
+	latest, err := e.c.latest(p.ID)
+	if err != nil {
+		return err
+	}
+	if len(devs) == 0 || len(latest) == 0 {
+		r.check("device and latest reading exist", false, "%d devices, %d latest readings", len(devs), len(latest))
+		return nil
+	}
+	d, l := devs[0], latest[0]
+	if want == 0 {
+		r.check("no battery capacity on the device", d.Capacity == nil, "capacity %s", fmtPtr(d.Capacity))
+		r.check("no stored energy in the latest reading", l.Stored == nil, "stored %s", fmtPtr(l.Stored))
+		return nil
+	}
+	r.check("device keeps the capacity the inverter reported", d.Capacity != nil && near(*d.Capacity, want, 0.01),
+		"capacity %s kWh, want %.1f", fmtPtr(d.Capacity), want)
+	ok := l.Stored != nil && l.SOC != nil && near(*l.Stored, *l.SOC*want/100, 0.02)
+	r.check("latest reading gives the energy stored", ok, "stored %s kWh at %s%%", fmtPtr(l.Stored), fmtPtr(l.SOC))
 	return nil
 }
 
@@ -371,6 +403,8 @@ func invalidReadings(e *env, r *run) error {
 		{"10 minutes in the future", batch(good(10 * time.Minute)), 422, "readings[0]"},
 		{"battery above 100%", batch(with(good(-time.Minute), "battery_soc_pct", 101)), 422, "readings[0]"},
 		{"battery below 0%", batch(with(good(-time.Minute), "battery_soc_pct", -1)), 422, "readings[0]"},
+		{"zero battery capacity", batch(with(good(-time.Minute), "battery_capacity_kwh", 0)), 422, "readings[0]"},
+		{"battery capacity over 2000 kWh", batch(with(good(-time.Minute), "battery_capacity_kwh", 2001)), 422, "readings[0]"},
 		{"negative solar", batch(with(good(-time.Minute), "pv_power_watts", -5)), 422, "readings[0]"},
 		{"negative load", batch(with(good(-time.Minute), "load_power_watts", -1)), 422, "readings[0]"},
 		{"no measurements", batch(map[string]any{"recorded_at": at(-time.Minute)}), 422, "readings[0]"},

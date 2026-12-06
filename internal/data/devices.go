@@ -25,6 +25,10 @@ type Device struct {
 	IsActive   bool       `json:"is_active"`
 	LastSeenAt *time.Time `json:"last_seen_at"`
 	CreatedAt  time.Time  `json:"created_at"`
+	// The battery's usable capacity, as the inverter last reported it in
+	// its readings; null until it does.
+	BatteryCapacityKWh        *float32   `json:"battery_capacity_kwh"`
+	BatteryCapacityReportedAt *time.Time `json:"battery_capacity_reported_at"`
 }
 
 type DevicesModel struct {
@@ -55,10 +59,12 @@ func HashDeviceKey(plaintext string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-const deviceColumns = `d.id, d.project_id, d.device_uid, d.name, d.is_active, d.last_seen_at, d.created_at`
+const deviceColumns = `d.id, d.project_id, d.device_uid, d.name, d.is_active, d.last_seen_at, d.created_at,
+	d.battery_capacity_kwh, d.battery_capacity_reported_at`
 
 func scanDevice(row interface{ Scan(...any) error }, d *Device) error {
-	return row.Scan(&d.ID, &d.ProjectID, &d.DeviceUID, &d.Name, &d.IsActive, &d.LastSeenAt, &d.CreatedAt)
+	return row.Scan(&d.ID, &d.ProjectID, &d.DeviceUID, &d.Name, &d.IsActive, &d.LastSeenAt, &d.CreatedAt,
+		&d.BatteryCapacityKWh, &d.BatteryCapacityReportedAt)
 }
 
 func (m DevicesModel) Insert(ctx context.Context, d *Device, keyHash string) error {
@@ -202,6 +208,17 @@ func (m DevicesModel) Delete(ctx context.Context, id, projectID int64) error {
 		return ErrRecordNotFound
 	}
 	return nil
+}
+
+// SetBatteryCapacity records the capacity the inverter reported in a reading
+// taken at `at`. An older reading (a backfill) doesn't replace a newer value.
+func (m DevicesModel) SetBatteryCapacity(ctx context.Context, id int64, kwh float32, at time.Time) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	_, err := m.DB.ExecContext(ctx, `UPDATE devices
+	SET battery_capacity_kwh = $2, battery_capacity_reported_at = $3
+	WHERE id = $1 AND (battery_capacity_reported_at IS NULL OR battery_capacity_reported_at < $3)`, id, kwh, at)
+	return err
 }
 
 // TouchLastSeen records that the device reported in. It writes at most

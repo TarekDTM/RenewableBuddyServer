@@ -13,6 +13,7 @@ type reading struct {
 	PV         *float64  `json:"pv_power_watts,omitempty"`
 	SOC        *float64  `json:"battery_soc_pct,omitempty"`
 	Volt       *float64  `json:"battery_voltage_v,omitempty"`
+	Capacity   *float64  `json:"battery_capacity_kwh,omitempty"`
 	Load       *float64  `json:"load_power_watts,omitempty"`
 	Grid       *float64  `json:"grid_power_watts,omitempty"`
 	// From the monitoring board.
@@ -200,6 +201,8 @@ func (s *sim) next(t time.Time, dt time.Duration) reading {
 	if s.Sensors.Battery && s.BatteryKWh > 0 {
 		r.SOC = val(s.soc)
 		r.Volt = val(48 + 6*s.soc/100)
+		// A hybrid inverter reports its battery bank's usable capacity.
+		r.Capacity = val(s.BatteryKWh)
 	}
 	if boardOut != nil {
 		r.Irradiance = val(boardOut.g)

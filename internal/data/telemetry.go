@@ -25,6 +25,9 @@ const (
 	MaxClockSkew = 5 * time.Minute
 	// MaxStrings is the most panel strings one device may report.
 	MaxStrings = 24
+	// MaxBatteryKWh is the largest battery capacity a device may report,
+	// well above any home, farm or small commercial bank.
+	MaxBatteryKWh = 2000
 )
 
 // StringReading is the DC side of one panel string, measured by the
@@ -42,8 +45,11 @@ type Reading struct {
 	PVPowerWatts    *float32  `json:"pv_power_watts"`
 	BatterySOCPct   *float32  `json:"battery_soc_pct"`
 	BatteryVoltageV *float32  `json:"battery_voltage_v"`
-	LoadPowerWatts  *float32  `json:"load_power_watts"`
-	GridPowerWatts  *float32  `json:"grid_power_watts"` // + importing, - exporting
+	// The battery's usable capacity as the inverter reports it. Not stored
+	// with the reading: the newest value is kept on the device.
+	BatteryCapacityKWh *float32 `json:"battery_capacity_kwh,omitempty"`
+	LoadPowerWatts     *float32 `json:"load_power_watts"`
+	GridPowerWatts     *float32 `json:"grid_power_watts"` // + importing, - exporting
 	// From the monitoring board, for the panel health check.
 	PanelTempC    *float32        `json:"panel_temp_c"`   // back-of-panel temperature
 	IrradianceWM2 *float32        `json:"irradiance_wm2"` // sunlight on the panel plane
@@ -73,7 +79,7 @@ func ValidateReadings(v *validator.Validator, readings []Reading, now time.Time)
 		case r.RecordedAt.After(now.Add(MaxClockSkew)):
 			v.AddError(key, "recorded_at must not be in the future")
 		case !finite(r.PVPowerWatts) || !finite(r.BatterySOCPct) || !finite(r.BatteryVoltageV) ||
-			!finite(r.LoadPowerWatts) || !finite(r.GridPowerWatts) || !finite(r.PanelTempC) || !finite(r.IrradianceWM2):
+			!finite(r.BatteryCapacityKWh) || !finite(r.LoadPowerWatts) || !finite(r.GridPowerWatts) || !finite(r.PanelTempC) || !finite(r.IrradianceWM2):
 			v.AddError(key, "measurements must be finite numbers")
 		case r.PVPowerWatts != nil && *r.PVPowerWatts < 0:
 			v.AddError(key, "pv_power_watts must not be negative")
@@ -81,11 +87,13 @@ func ValidateReadings(v *validator.Validator, readings []Reading, now time.Time)
 			v.AddError(key, "load_power_watts must not be negative")
 		case r.BatterySOCPct != nil && (*r.BatterySOCPct < 0 || *r.BatterySOCPct > 100):
 			v.AddError(key, "battery_soc_pct must be between 0 and 100")
+		case r.BatteryCapacityKWh != nil && (*r.BatteryCapacityKWh <= 0 || *r.BatteryCapacityKWh > MaxBatteryKWh):
+			v.AddError(key, fmt.Sprintf("battery_capacity_kwh must be between 0 and %d", MaxBatteryKWh))
 		case r.PanelTempC != nil && (*r.PanelTempC < -40 || *r.PanelTempC > 120):
 			v.AddError(key, "panel_temp_c must be between -40 and 120")
 		case r.IrradianceWM2 != nil && (*r.IrradianceWM2 < 0 || *r.IrradianceWM2 > 1800):
 			v.AddError(key, "irradiance_wm2 must be between 0 and 1800")
-		case r.PVPowerWatts == nil && r.BatterySOCPct == nil && r.BatteryVoltageV == nil &&
+		case r.PVPowerWatts == nil && r.BatterySOCPct == nil && r.BatteryVoltageV == nil && r.BatteryCapacityKWh == nil &&
 			r.LoadPowerWatts == nil && r.GridPowerWatts == nil && r.PanelTempC == nil &&
 			r.IrradianceWM2 == nil && len(r.Strings) == 0:
 			v.AddError(key, "must contain at least one measurement")
@@ -140,6 +148,9 @@ type LatestReading struct {
 	DeviceID   int64   `json:"device_id"`
 	DeviceName *string `json:"device_name"`
 	Reading
+	// The energy left in the battery: its charge times the capacity the
+	// inverter reported. Null when either is unknown.
+	BatteryStoredKWh *float64 `json:"battery_stored_kwh"`
 }
 
 // MonthlyEnergy is a project's energy for one calendar month, in kWh.
@@ -264,7 +275,7 @@ func (m TelemetryModel) Series(ctx context.Context, projectID int64, view string
 // reported within the raw-data retention window.
 func (m TelemetryModel) Latest(ctx context.Context, projectID int64) ([]LatestReading, error) {
 	query := `SELECT d.id, d.name, l.recorded_at, l.pv_power_watts, l.battery_soc_pct,
-		l.battery_voltage_v, l.load_power_watts, l.grid_power_watts, l.panel_temp_c, l.irradiance_wm2
+		l.battery_voltage_v, d.battery_capacity_kwh, l.load_power_watts, l.grid_power_watts, l.panel_temp_c, l.irradiance_wm2
 	FROM devices d
 	CROSS JOIN LATERAL (
 		SELECT * FROM telemetry_logs t
@@ -288,8 +299,13 @@ func (m TelemetryModel) Latest(ctx context.Context, projectID int64) ([]LatestRe
 	for rows.Next() {
 		var r LatestReading
 		if err := rows.Scan(&r.DeviceID, &r.DeviceName, &r.RecordedAt, &r.PVPowerWatts, &r.BatterySOCPct,
-			&r.BatteryVoltageV, &r.LoadPowerWatts, &r.GridPowerWatts, &r.PanelTempC, &r.IrradianceWM2); err != nil {
+			&r.BatteryVoltageV, &r.BatteryCapacityKWh, &r.LoadPowerWatts, &r.GridPowerWatts, &r.PanelTempC,
+			&r.IrradianceWM2); err != nil {
 			return nil, err
+		}
+		if r.BatterySOCPct != nil && r.BatteryCapacityKWh != nil {
+			kwh := math.Round(float64(*r.BatterySOCPct)*float64(*r.BatteryCapacityKWh)) / 100
+			r.BatteryStoredKWh = &kwh
 		}
 		readings = append(readings, r)
 	}
