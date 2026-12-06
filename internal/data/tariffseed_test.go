@@ -1,0 +1,84 @@
+package data
+
+import (
+	"testing"
+
+	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
+)
+
+func TestOfficialTariffsAreValid(t *testing.T) {
+	for _, s := range OfficialTariffs() {
+		v := validator.New()
+		ValidateTariffScheme(v, &s)
+		ValidateTariffGroups(v, s.Groups)
+		if !v.Valid() {
+			t.Errorf("%s: %v", s.Title, v.Errors)
+		}
+	}
+}
+
+// Monthly bills worked out by hand from the EgyptERA April 2026 table.
+func TestResidentialGroupedCost(t *testing.T) {
+	res := OfficialTariffs()[0]
+	cases := []struct{ kwh, want string }{
+		{"0", "1"},             // group 1 fee only
+		{"40", "28.2"},         // 40 x 0.68 + 1
+		{"50", "35"},           // 50 x 0.68 + 1
+		{"80", "59.4"},         // 34 + 30 x 0.78 + 2
+		{"100", "75"},          // 34 + 39 + 2
+		{"150", "148.5"},       // 150 x 0.95 + 6 (cheap bands lost)
+		{"300", "356"},         // 200 x 0.95 + 100 x 1.55 + 11
+		{"500", "730"},         // 190 + 150 x 1.55 + 150 x 1.95 + 15
+		{"700", "1495"},        // 700 x 2.10 + 25
+		{"1200", "3136"},       // 1200 x 2.58 + 40
+		{"100.01", "101.0095"}, // just over 100 kWh: group 3
+	}
+	for _, c := range cases {
+		got := res.Cost(d(c.kwh))
+		if !got.Equal(d(c.want)) {
+			t.Errorf("Cost(%s kWh) = %s, want %s", c.kwh, got, c.want)
+		}
+	}
+}
+
+func TestCommercialGroupedCost(t *testing.T) {
+	com := OfficialTariffs()[1]
+	cases := []struct{ kwh, want string }{
+		{"100", "167"},   // 100 x 1.62 + 5
+		{"200", "447"},   // 200 x 2.16 + 15
+		{"800", "2157"},  // 600 x 2.64 + 200 x 2.74 + 25 = 1584 + 548 + 25
+		{"2000", "5620"}, // 2000 x 2.79 + 40
+	}
+	for _, c := range cases {
+		if got := com.Cost(d(c.kwh)); !got.Equal(d(c.want)) {
+			t.Errorf("Cost(%s kWh) = %s, want %s", c.kwh, got, c.want)
+		}
+	}
+}
+
+func TestSchemeWithoutGroupsIsProgressive(t *testing.T) {
+	s := TariffScheme{Tiers: testTiers}
+	if got := s.Cost(d("250")); !got.Equal(d("388")) {
+		t.Errorf("Cost = %s, want 388", got)
+	}
+}
+
+func TestValidateTariffGroups(t *testing.T) {
+	good := OfficialTariffs()[0].Groups
+	bad := map[string][]TariffGroup{
+		"empty":        {},
+		"gap":          {good[0], good[2]},
+		"open middle":  {group(1, "0", "", "1", tier(1, "0", "", "1")), group(2, "50", "", "1", tier(1, "0", "", "1"))},
+		"closed last":  {group(1, "0", "50", "1", tier(1, "0", "", "1"))},
+		"bad tiers":    {group(1, "0", "", "1", tier(1, "5", "", "1"))},
+		"negative fee": {group(1, "0", "", "-1", tier(1, "0", "", "1"))},
+		"numbering":    {group(2, "0", "", "1", tier(1, "0", "", "1"))},
+	}
+	for name, groups := range bad {
+		v := validator.New()
+		ValidateTariffGroups(v, groups)
+		if v.Valid() {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}

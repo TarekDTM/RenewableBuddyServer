@@ -124,6 +124,9 @@ type Finding struct {
 	Code     string `json:"code"`
 	Title    string `json:"title"`
 	Detail   string `json:"detail"`
+	// Params are the finding's figures, so a client can word it in another
+	// language from Code. Ratios are fractions (0.8 = 80%).
+	Params map[string]any `json:"params"`
 }
 
 type Performance struct {
@@ -186,8 +189,13 @@ type Report struct {
 	Findings    []Finding      `json:"findings"`
 }
 
-func (r *Report) add(severity, code, title, detail string) {
-	r.Findings = append(r.Findings, Finding{severity, code, title, detail})
+// add records a finding. kv are its params as key, value pairs.
+func (r *Report) add(severity, code, title, detail string, kv ...any) {
+	params := map[string]any{}
+	for i := 0; i+1 < len(kv); i += 2 {
+		params[kv[i].(string)] = kv[i+1]
+	}
+	r.Findings = append(r.Findings, Finding{severity, code, title, detail, params})
 }
 
 func pct(x float64) string { return fmt.Sprintf("%.0f%%", x*100) }
@@ -356,19 +364,20 @@ func irradianceChecks(in Input, rep *Report, dc func(Bucket) (float64, bool), ho
 			rep.add(Info, "panels_hot", fmt.Sprintf("Panels reached %.0f °C", maxTemp),
 				fmt.Sprintf("Hot panels produce less (about %.1f%% of the rated output was lost to heat in this "+
 					"period). This is normal on hot days; make sure air can flow behind the panels.",
-					rep.Temperature.HeatLossPct))
+					rep.Temperature.HeatLossPct), "max_c", maxTemp, "heat_loss_pct", rep.Temperature.HeatLossPct)
 		}
 	}
 	if blocked >= 0.5 {
 		rep.add(Watch, "irradiance_sensor_blocked", "The sunlight sensor reads dark while the panels produce",
 			fmt.Sprintf("For about %.1f hours the panels produced well while the sensor read almost no sunlight. "+
-				"Check that the sensor isn't covered, shaded or disconnected.", blocked))
+				"Check that the sensor isn't covered, shaded or disconnected.", blocked), "hours", blocked)
 	}
 
 	if bright < MinBrightHours {
 		rep.add(Info, "not_enough_sunlight", "Not enough sunlit readings yet",
 			fmt.Sprintf("The performance check needs at least %.0f hours of readings in good sunlight (%.0f W/m² or "+
-				"more); there are %.1f.", MinBrightHours, BrightWM2, bright))
+				"more); there are %.1f.", MinBrightHours, BrightWM2, bright),
+			"min_hours", MinBrightHours, "bright_wm2", BrightWM2, "hours", bright)
 		return false
 	}
 
@@ -385,16 +394,17 @@ func irradianceChecks(in Input, rep *Report, dc func(Bucket) (float64, bool), ho
 		rep.add(Watch, "irradiance_sensor_low", "The sunlight sensor reads lower than the panels receive",
 			fmt.Sprintf("The panels delivered %s of what the measured sunlight allows, which isn't possible. The sensor "+
 				"is probably dirty, shaded or tilted differently from the panels. Clean it and check it faces the "+
-				"same way as the panels; until then the performance figure can't be trusted.", pct(ratio)))
+				"same way as the panels; until then the performance figure can't be trusted.", pct(ratio)), "ratio", ratio)
 	case ratio < watch:
 		rep.add(Problem, "low_performance", fmt.Sprintf("Panels are delivering %s of what they should", pct(ratio)),
 			fmt.Sprintf("In the sunlight measured, the panels should have delivered %.1f kWh in the bright hours, "+
 				"but delivered %.1f. Heavy dirt, shading or a fault is likely; see the string results below, and "+
-				"have an installer check the system if cleaning doesn't help.", expected, actual))
+				"have an installer check the system if cleaning doesn't help.", expected, actual),
+			"ratio", ratio, "expected_kwh", expected, "actual_kwh", actual)
 	case ratio < good:
 		rep.add(Watch, "slightly_low_performance", fmt.Sprintf("Panels are delivering %s of what they should", pct(ratio)),
 			fmt.Sprintf("A healthy system delivers %s or more. Dust is the most common cause: cleaning the panels "+
-				"usually brings it back.", pct(good)))
+				"usually brings it back.", pct(good)), "ratio", ratio, "good_from", good)
 	}
 	trendChecks(rep, good)
 	return true
@@ -421,7 +431,7 @@ func trendChecks(rep *Report, good float64) {
 		rep.add(Problem, "sudden_drop", "Output dropped suddenly on "+dates[n-2],
 			fmt.Sprintf("Performance fell from about %s to %s and has stayed down. A sudden drop usually means a "+
 				"fault (a string or panel stopped working, a tripped breaker) or something new casting shade.",
-				pct(before), pct(ratios[n-1])))
+				pct(before), pct(ratios[n-1])), "date", dates[n-2], "before", before, "after", ratios[n-1])
 		return
 	}
 	// Gradual: the second half of the window clearly below the first.
@@ -430,7 +440,8 @@ func trendChecks(rep *Report, good float64) {
 	if first-second >= 0.05 && second < good+0.05 {
 		rep.add(Watch, "declining_performance", "Output is slowly declining",
 			fmt.Sprintf("Performance went from about %s to %s over the period, in the same sunlight. Dust building up "+
-				"on the panels is the usual cause; cleaning them should bring it back.", pct(first), pct(second)))
+				"on the panels is the usual cause; cleaning them should bring it back.", pct(first), pct(second)),
+			"first", first, "second", second)
 	}
 }
 
@@ -480,7 +491,7 @@ func typicalYearChecks(in Input, rep *Report, hours float64) bool {
 	if full < minFullDays {
 		rep.add(Info, "not_enough_days", "Not enough full days of readings yet",
 			fmt.Sprintf("Without a sunlight sensor the check needs at least %d full days of readings; there are %d.",
-				minFullDays, full))
+				minFullDays, full), "min_days", minFullDays, "days", full)
 		return false
 	}
 	ratio := actual / expected
@@ -489,7 +500,8 @@ func typicalYearChecks(in Input, rep *Report, hours float64) bool {
 	if ratio < TypicalWatch {
 		rep.add(Watch, "below_typical", fmt.Sprintf("Output is %s of a typical day here", pct(ratio)),
 			"This can be cloudy or dusty weather as well as dirty or faulty panels; without a sunlight sensor the "+
-				"check can't tell which. If it continues on clear days, clean the panels and have them checked.")
+				"check can't tell which. If it continues on clear days, clean the panels and have them checked.",
+			"ratio", ratio)
 	}
 	return true
 }
@@ -598,8 +610,10 @@ func stringChecks(in Input, rep *Report, dc func(Bucket) (float64, bool)) bool {
 		sr := StringReport{DeviceID: k.DeviceID, DeviceName: in.DeviceNames[k.DeviceID], Index: k.Index,
 			VoltageV: a.v / n, CurrentA: a.i / n, RelativeVoltage: a.relV / n, RelativeCurrent: a.relI / n, Status: "ok"}
 		name := fmt.Sprintf("String %d", k.Index)
+		device := ""
 		if len(in.DeviceNames) > 1 && sr.DeviceName != "" {
 			name = fmt.Sprintf("String %d on %s", k.Index, sr.DeviceName)
+			device = sr.DeviceName
 		}
 		weakShare := float64(a.weak) / n
 		for h, all := range a.hourAll {
@@ -616,7 +630,8 @@ func stringChecks(in Input, rep *Report, dc func(Bucket) (float64, bool)) bool {
 			rep.add(Problem, "string_dead", name+" is producing nothing",
 				fmt.Sprintf("It carries %.1f A while the others carry about %.1f A. Typical causes: a blown string fuse, "+
 					"a loose or burnt connector, or an isolator switched off. Have an installer check it; don't "+
-					"unplug DC connectors under load.", sr.CurrentA, a.refI/n))
+					"unplug DC connectors under load.", sr.CurrentA, a.refI/n),
+				"string", k.Index, "device", device, "current_a", sr.CurrentA, "others_a", a.refI/n)
 		case weakShare >= 0.8 && sr.RelativeCurrent < StringWeak:
 			sr.Status = "weak"
 			sev := Watch
@@ -626,14 +641,16 @@ func stringChecks(in Input, rep *Report, dc func(Bucket) (float64, bool)) bool {
 			rep.add(sev, "string_weak", fmt.Sprintf("%s produces %s of the others' current all day", name,
 				pct(sr.RelativeCurrent)),
 				"Weak all day, not just at certain hours, points to dirt on these panels (bird droppings, dust) or a "+
-					"damaged or degraded panel. Clean them first; if it stays weak, have the panels tested.")
+					"damaged or degraded panel. Clean them first; if it stays weak, have the panels tested.",
+				"string", k.Index, "device", device, "relative_current", sr.RelativeCurrent)
 		case weakShare >= 0.15 && len(sr.WeakHours) > 0:
 			sr.Status = "shaded"
 			rep.add(Watch, "string_shaded", fmt.Sprintf("%s is weak around %s", name, hourRange(sr.WeakHours)),
 				fmt.Sprintf("It drops to about %s of the others' current only at those times of day, which is what "+
 					"shade looks like: a tree, wall, water tank or dish between the sun and part of the panels at "+
 					"that hour. Removing it, or moving the panels, recovers the output.",
-					pct(minRel(a.relI/n, weakShare))))
+					pct(minRel(a.relI/n, weakShare))),
+				"string", k.Index, "device", device, "hours", sr.WeakHours, "dip", minRel(a.relI/n, weakShare))
 		}
 		if sr.RelativeVoltage < StringLowVoltage && sr.Status != "dead" {
 			if sr.Status == "ok" {
@@ -647,7 +664,8 @@ func stringChecks(in Input, rep *Report, dc func(Bucket) (float64, bool)) bool {
 				pct(1-sr.RelativeVoltage)),
 				"Part of the string is being bypassed: failed bypass diodes or a damaged panel (cracked cells, "+
 					"burnt junction box). In a string of 10 panels each panel is about 10% of the voltage. Have "+
-					"the panels in this string tested.")
+					"the panels in this string tested.",
+				"string", k.Index, "device", device, "missing", 1-sr.RelativeVoltage)
 		}
 		rep.Strings = append(rep.Strings, sr)
 	}
@@ -695,11 +713,11 @@ func inverterCheck(in Input, rep *Report, dc func(Bucket) (float64, bool)) {
 		rep.add(Watch, "readings_inconsistent", "AC output is higher than the panels' DC input",
 			fmt.Sprintf("The inverter reports %s of the DC power measured on the strings, which isn't possible. The "+
 				"board's current or voltage sensors probably need calibrating, or a string isn't wired to the board.",
-				pct(eff)))
+				pct(eff)), "efficiency", eff)
 	case eff < InverterLow:
 		rep.add(Watch, "inverter_low_efficiency", fmt.Sprintf("The inverter converts only %s of the panels' power", pct(eff)),
 			"Normal is 94–98%. An inverter that runs hot (blocked vents, direct sun), or one that is failing, "+
-				"converts less. Check its ventilation and ask the installer to look at it.")
+				"converts less. Check its ventilation and ask the installer to look at it.", "efficiency", eff)
 	}
 }
 

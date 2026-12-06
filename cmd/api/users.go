@@ -138,10 +138,19 @@ func (app *application) activateUserHandler(w http.ResponseWriter, r *http.Reque
 }
 
 // showCurrentUserHandler returns the signed-in user, activated or not, so
-// the web app can tell an unactivated account to check its email.
+// the web app can tell an unactivated account to check its email, and their
+// permissions, so the admin dashboard can check admin:access.
 func (app *application) showCurrentUserHandler(w http.ResponseWriter, r *http.Request) {
 	user := app.contextGetUser(r)
-	err := app.writeJSON(w, http.StatusOK, envelope{"user": user}, nil)
+	permissions, err := app.models.Permissions.GetAllForUser(user.ID)
+	if err != nil {
+		app.serverErrorResponse(w, r, err)
+		return
+	}
+	if permissions == nil {
+		permissions = data.Permissions{}
+	}
+	err = app.writeJSON(w, http.StatusOK, envelope{"user": user, "permissions": permissions}, nil)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 	}

@@ -68,6 +68,18 @@ docker/up:
 docker/down:
 	docker compose down
 
+## admin email=$1: give an existing account admin rights in the Docker database (admin dashboard, tariffs, documents, metrics)
+.PHONY: admin
+admin:
+	@test -n "$(email)" || (echo 'usage: make admin email=you@example.com' && exit 1)
+	docker compose exec -T db psql -U renewablebuddy -d renewablebuddy -v email="$(email)" < scripts/grant-admin.sql
+
+## admin/local email=$1: the same against RENEWABLE_BUDDY_DB_DSN (needs psql)
+.PHONY: admin/local
+admin/local:
+	@test -n "$(email)" || (echo 'usage: make admin/local email=you@example.com' && exit 1)
+	psql ${RENEWABLE_BUDDY_DB_DSN} -v email="$(email)" -f scripts/grant-admin.sql
+
 ## sim: run every device-simulator scenario against the local stack (sim scenario=name to run one)
 .PHONY: sim
 sim:

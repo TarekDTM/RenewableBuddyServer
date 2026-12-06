@@ -41,6 +41,8 @@ type config struct {
 	cors struct {
 		trustedOrigins []string
 	}
+	// trustedProxies are the reverse proxies whose X-Forwarded-For we believe.
+	trustedProxies trustedProxies
 	// frontendURL is where links in emails point (activation, password reset).
 	frontendURL string
 	// pvgisURL is the PVGIS API used for expected solar output.
@@ -116,6 +118,16 @@ func main() {
 	flag.Func("cors-trusted-origins", "Trusted CORS origins, space separated (env TRUSTED_CORS_ORIGINS)", func(val string) error {
 		cfg.cors.trustedOrigins = strings.Fields(val)
 		return nil
+	})
+	var err error
+	if cfg.trustedProxies, err = parseTrustedProxies(os.Getenv("TRUSTED_PROXIES")); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	flag.Func("trusted-proxies", "Reverse proxies (IPs or CIDR ranges) whose X-Forwarded-For is believed, space or comma separated (env TRUSTED_PROXIES)", func(val string) error {
+		p, err := parseTrustedProxies(val)
+		cfg.trustedProxies = p
+		return err
 	})
 	displayVersion := flag.Bool("version", false, "Display version and exit")
 

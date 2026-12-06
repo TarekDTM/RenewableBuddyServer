@@ -39,6 +39,7 @@ make test
 | `make run/api` | Run the API with Go |
 | `make test` | Unit tests |
 | `make sim`, `make sim/list` | Simulator scenarios (see [Device simulator](#device-simulator)) |
+| `make admin email=…` | Give an account admin access (`admin:access`, `tariffs:write`, `edocs:*`, `metrics:read`) and activate it, in the Docker database; `make admin/local` does the same against `RENEWABLE_BUDDY_DB_DSN` |
 | `make db/psql` | Open `psql` on the database |
 | `make db/migrations/new name=…` | Create a migration pair |
 | `make db/migrations/up`, `make db/migrations/down` | Apply all migrations, or revert the last one |
@@ -50,9 +51,10 @@ make test
 
 | Path | Contents |
 | ---- | -------- |
-| `cmd/api/` | HTTP handlers, routes, middleware (auth, CORS, rate limit, metrics) and the server |
+| `cmd/api/` | HTTP handlers (including `admin.go`), routes, middleware (auth, CORS, rate limit, security headers, metrics), client-IP handling and the server |
 | `cmd/simulator/` | The device simulator, its test scenarios and the demo account |
-| `internal/data/` | Database models: users, tokens, permissions, projects, tariffs, devices, telemetry, savings, solar estimates |
+| `internal/data/` | Database models: users, tokens, permissions, projects, tariffs (and the official tariff seed), devices, telemetry, savings, solar estimates, admin queries |
+| `scripts/grant-admin.sql` | Used by `make admin` |
 | `internal/health/` | Panel-health analysis |
 | `internal/pvgis/` | PVGIS client |
 | `internal/apidocs/` | The OpenAPI spec and the Swagger UI page at `/docs` |
@@ -80,8 +82,20 @@ Every setting is a flag with an environment-variable default; a flag wins over t
 | `-cors-trusted-origins`  | `TRUSTED_CORS_ORIGINS`   | none (space separated)      |
 | `-pvgis-url`             | `PVGIS_URL`              | `https://re.jrc.ec.europa.eu/api/v5_3` |
 | `-limiter-rps`, `-limiter-burst`, `-limiter-enabled` | | `10`, `40`, `true` (per client IP; a project page makes about 10 requests at once) |
+| `-trusted-proxies`       | `TRUSTED_PROXIES`        | none (IPs or CIDR ranges, space or comma separated) |
 | `-db-max-open-conns`, `-db-max-idle-conns`, `-db-max-idle-time` | | `25`, `25`, `15m` |
 | `-version`               |                          | Prints the version and exits |
+
+**Client IP and proxies.** The rate limiter counts requests per client IP. By default that is the
+connection's address and `X-Forwarded-For` is ignored, so a client can't dodge the limit by sending
+the header. Behind a reverse proxy or load balancer, list its address in `TRUSTED_PROXIES` (for
+example `10.0.0.0/8`): the API then reads `X-Forwarded-For` from the right and takes the first
+address that isn't a trusted proxy. Without it, every request would appear to come from the proxy.
+
+**Security headers.** Every response carries `X-Content-Type-Options: nosniff`,
+`X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a `Content-Security-Policy` of
+`default-src 'none'` (the API only serves JSON). `/docs` gets a policy that allows Swagger UI from
+unpkg. With `-env production`, `Strict-Transport-Security` is added too.
 
 ## API
 
@@ -131,10 +145,30 @@ the update fail with 409 if someone else changed the project first.
 | GET | `/v1/tariff-schemes`, `/v1/tariff-schemes/:id` | activated users |
 | POST, PATCH, DELETE | `/v1/tariff-schemes[/:id]` | `tariffs:write` |
 | PUT | `/v1/tariff-schemes/:id/tiers` | `tariffs:write` |
+| PUT | `/v1/tariff-schemes/:id/groups` | `tariffs:write`; `{"groups": []}` removes the groups |
 
-Tiers are progressive bands: tier 1 starts at 0 kWh, each tier starts where the previous one
-ends, and only the last has `"to_kwh": null`. No rates are seeded; enter the current official
-rates yourself. A scheme that a project uses cannot be deleted (409).
+A scheme prices a month in one of two ways:
+- **Progressive tiers** (`tiers`): each band of the month's use is charged at its own rate. Tier 1
+  starts at 0 kWh, each tier starts where the previous one ends, and only the last has
+  `"to_kwh": null`.
+- **Consumption groups** (`groups`), as Egypt's tariffs work since 2024: the month's total kWh
+  picks a group, and the whole month is priced with that group's own tiers (starting from 0) plus
+  its `monthly_fee`. Groups follow the same 0-to-open-ended rules as tiers. When a scheme has
+  groups they take precedence over its tiers, and the savings report's tariff `type` is
+  `grouped`.
+
+A scheme without either has no rates: projects can't be priced with it, and savings come back
+with a warning instead of costs. `source` records where the rates come from. A scheme that a
+project uses cannot be deleted (409).
+
+**Official rates.** `POST /v1/admin/seed/tariffs` (or the admin dashboard's button) adds EgyptERA's
+tariffs from https://egyptera.org/en/TarrifApril2026.aspx (`internal/data/tariffseed.go`):
+residential (seven consumption groups, fees 1–40 EGP), commercial (five groups, fees 5–40 EGP)
+and low-voltage irrigation (2.65 EGP/kWh, fee 4 EGP). The page gives no day, so
+`effective_from` is 2026-04-01. Not modelled: the 3 pt/kWh consumption stamp on non-residential
+bills and the 9 EGP fee for meters with zero or no consumption. Existing schemes with the same
+title are skipped unless the body is `{"replace": true}`. Check the rates against the regulator
+before relying on them.
 
 ### Devices and telemetry
 
@@ -183,7 +217,8 @@ curl -X POST localhost:4000/v1/telemetry \
 
 **How savings are worked out.** For each calendar month, the hourly averages are summed into
 kWh. "Cost without solar" prices the whole load under the project's tariff. "Cost with solar"
-prices only the energy imported from the grid. Savings is the difference. Exported energy is
+prices only the energy imported from the grid (both with the tariff's rule: flat, progressive
+tiers, or consumption groups including the monthly fee). Savings is the difference. Exported energy is
 reported but not credited. An hour with only some readings is extrapolated from the readings it
 has. Values are `null` when a sensor is missing, never zero.
 
@@ -192,13 +227,28 @@ has. Values are `null` when a sensor is missing, never zero.
 `/v1/energy-documents[/:id]`: reading needs `edocs:read` (granted at sign-up); writing needs
 `edocs:write`. `/debug/vars` (expvar metrics) needs `metrics:read`.
 
-### Granting admin permissions
+### Admin
 
-```sql
-INSERT INTO user_permissions (user_id, permission_id)
-SELECT u.id, p.id FROM users u, permissions p
-WHERE u.email = 'admin@example.com' AND p.code IN ('tariffs:write', 'edocs:write', 'metrics:read');
-```
+The admin dashboard (`../RenewableBuddyAdmin`) uses these endpoints. All need `admin:access`.
+
+| Method | Path | Notes |
+| ------ | ---- | ----- |
+| GET | `/v1/admin/stats` | Counts: users, sign-ups in 7 days, admins, projects, devices, devices online, readings in 24 hours, tariff schemes, projects with a monitoring board |
+| GET | `/v1/admin/users?search=&page=&page_size=&sort=` | Users with their permissions and project count; `search` matches name or email |
+| GET, PATCH, DELETE | `/v1/admin/users/:id` | PATCH `{"name","activated","version"}`; DELETE removes the user with their projects and readings |
+| PUT | `/v1/admin/users/:id/permissions` | `{"permissions": [...]}` replaces the user's permissions |
+| GET | `/v1/admin/permissions` | Every permission code, and `admin_set`, what "make admin" grants |
+| GET | `/v1/admin/projects?search=&owner_id=&page=` | Every user's projects with owner, tariff, device count and last reading; `search` matches title or owner email |
+| DELETE | `/v1/admin/projects/:id` | Deletes any project |
+| POST | `/v1/admin/seed/tariffs` | `{"replace": false}` adds the official tariffs (see above); returns created, updated and skipped titles |
+
+An admin can't deactivate or delete their own account, or remove their own `admin:access`.
+`/v1/users/me` returns the user and their `permissions`, which the dashboard uses to decide
+whether to let someone in (the API checks again on every request).
+
+To make the first admin, run `make admin email=you@example.com` (or `make admin/local`), which
+runs `scripts/grant-admin.sql`. The demo account (`go run ./cmd/simulator -demo`) is an admin in
+development.
 
 ## Device simulator
 
@@ -225,7 +275,8 @@ make sim/list                  # what each scenario covers
 The scenarios cover clear, cloudy and sunless days, heavy export, sites without a battery or a grid
 meter, two devices on one site, sparse readings, a week of history across a month boundary, a device
 that backfills after going offline, live streaming, retries and duplicates, every kind of invalid
-upload, device-key handling, and tiered and tier-less tariffs. Three scenarios cover the solar
+upload, device-key handling, tiered and tier-less tariffs, and a grouped tariff with monthly fees
+(`grouped-tariff`, which checks the savings against Egypt's residential groups). Three scenarios cover the solar
 estimate:
 
 - `solar-estimate` checks the endpoint: the values, caching and the locations it refuses.
@@ -315,17 +366,20 @@ go run ./cmd/simulator -demo
 
 This fills `demo@renewablebuddy.test` / `Demo-solar-2026` (created and activated on first run)
 with seven example projects covering every state of the web app:
-- tiered and flat tariffs, a farm;
+- the official residential tariff (seeded through the admin API) and a flat rate, a farm;
 - two sites with a monitoring board: one with dust and a shaded string, one with a dead string;
 - under-performing panels without a board;
 - a planned site with no devices, and one with no location.
 
 It then keeps two of the devices streaming live until Ctrl-C (`-demo-live=false` stops after
-seeding). Re-running it replaces the account's projects.
+seeding). Re-running it replaces the account's projects. The demo account is also given admin
+access, so it can sign in to the admin dashboard.
 
 ## Migrations
 
 `000001`–`000006` create the base schema. `000007` brings projects, devices and the
 telemetry aggregates up to date with the code. `000008` adds the permissions above. `000009` adds
 `projects.system_kwp` and the PVGIS cache. `000010` adds the board's fields to `telemetry_logs` and
-the `string_readings` hypertable. A database already at version 6 only needs `migrate up`.
+the `string_readings` hypertable. `000011` adds tariff consumption groups (`tariff_groups`,
+`tariff_group_tiers`), `tariff_schemes.source` and the `admin:access` permission. A database
+already at version 6 only needs `migrate up`.

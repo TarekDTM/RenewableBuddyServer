@@ -217,11 +217,13 @@ func (app *application) projectSavingsHandler(w http.ResponseWriter, r *http.Req
 		}
 		currency = scheme.Currency
 		tariff = envelope{"type": "tiered", "scheme_id": scheme.ID, "title": scheme.Title}
-		if len(scheme.Tiers) > 0 {
-			tiers := scheme.Tiers
-			price = func(kwh decimal.Decimal) decimal.Decimal { return data.TieredCost(tiers, kwh) }
+		if len(scheme.Groups) > 0 {
+			tariff["type"] = "grouped"
+		}
+		if scheme.HasRates() {
+			price = scheme.Cost
 		} else {
-			warning = "the project's tariff scheme has no tiers yet, so costs cannot be calculated"
+			warning = "the project's tariff scheme has no rates yet, so costs cannot be calculated"
 		}
 	} else if project.FlatElectricityRate != nil {
 		rate := *project.FlatElectricityRate

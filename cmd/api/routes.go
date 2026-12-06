@@ -35,6 +35,7 @@ func (app *application) routes() http.Handler {
 	router.HandlerFunc(http.MethodPatch, "/v1/tariff-schemes/:id", app.requirePermission("tariffs:write", app.updateTariffSchemeHandler))
 	router.HandlerFunc(http.MethodDelete, "/v1/tariff-schemes/:id", app.requirePermission("tariffs:write", app.deleteTariffSchemeHandler))
 	router.HandlerFunc(http.MethodPut, "/v1/tariff-schemes/:id/tiers", app.requirePermission("tariffs:write", app.replaceTariffTiersHandler))
+	router.HandlerFunc(http.MethodPut, "/v1/tariff-schemes/:id/groups", app.requirePermission("tariffs:write", app.replaceTariffGroupsHandler))
 
 	// Projects: every handler only sees the signed-in user's own projects.
 	router.HandlerFunc(http.MethodGet, "/v1/projects", app.requireActivatedUser(app.listProjectsHandler))
@@ -60,6 +61,19 @@ func (app *application) routes() http.Handler {
 	// Expected solar output for a location (PVGIS, cached per location)
 	router.HandlerFunc(http.MethodGet, "/v1/solar-estimate", app.requireActivatedUser(app.solarEstimateHandler))
 
+	// Admin API (admin dashboard): needs admin:access
+	admin := func(h http.HandlerFunc) http.HandlerFunc { return app.requirePermission(adminPermission, h) }
+	router.HandlerFunc(http.MethodGet, "/v1/admin/stats", admin(app.adminStatsHandler))
+	router.HandlerFunc(http.MethodGet, "/v1/admin/users", admin(app.adminListUsersHandler))
+	router.HandlerFunc(http.MethodGet, "/v1/admin/users/:id", admin(app.adminShowUserHandler))
+	router.HandlerFunc(http.MethodPatch, "/v1/admin/users/:id", admin(app.adminUpdateUserHandler))
+	router.HandlerFunc(http.MethodDelete, "/v1/admin/users/:id", admin(app.adminDeleteUserHandler))
+	router.HandlerFunc(http.MethodPut, "/v1/admin/users/:id/permissions", admin(app.adminSetPermissionsHandler))
+	router.HandlerFunc(http.MethodGet, "/v1/admin/permissions", admin(app.adminListPermissionsHandler))
+	router.HandlerFunc(http.MethodGet, "/v1/admin/projects", admin(app.adminListProjectsHandler))
+	router.HandlerFunc(http.MethodDelete, "/v1/admin/projects/:id", admin(app.adminDeleteProjectHandler))
+	router.HandlerFunc(http.MethodPost, "/v1/admin/seed/tariffs", admin(app.adminSeedTariffsHandler))
+
 	// Users
 	router.HandlerFunc(http.MethodPost, "/v1/users", app.registerUserHandler)
 	router.HandlerFunc(http.MethodPut, "/v1/users/activated", app.activateUserHandler)
@@ -75,5 +89,5 @@ func (app *application) routes() http.Handler {
 	// Server metrics are for operators only.
 	router.HandlerFunc(http.MethodGet, "/debug/vars", app.requirePermission("metrics:read", expvar.Handler().ServeHTTP))
 
-	return app.metrics(app.recoverPanic(app.enableCORS(app.cancelRequest(app.rateLimit(app.authenticate(router))))))
+	return app.metrics(app.recoverPanic(app.securityHeaders(app.enableCORS(app.cancelRequest(app.rateLimit(app.authenticate(router)))))))
 }

@@ -160,6 +160,7 @@ type savingsMonth struct {
 
 type savingsReport struct {
 	Currency string         `json:"currency"`
+	Tariff   map[string]any `json:"tariff"`
 	Months   []savingsMonth `json:"months"`
 	Total    savingsMonth   `json:"total"`
 	Warning  string         `json:"warning"`

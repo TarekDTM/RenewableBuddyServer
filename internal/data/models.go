@@ -20,6 +20,7 @@ type Models struct {
 	Devices        DevicesModel
 	Telemetry      TelemetryModel
 	SolarEstimates SolarEstimatesModel
+	Admin          AdminModel
 }
 
 func NewModels(db *sql.DB) Models {
@@ -33,5 +34,6 @@ func NewModels(db *sql.DB) Models {
 		Devices:        DevicesModel{DB: db},
 		Telemetry:      TelemetryModel{DB: db},
 		SolarEstimates: SolarEstimatesModel{DB: db},
+		Admin:          AdminModel{DB: db},
 	}
 }

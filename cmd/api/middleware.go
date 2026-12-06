@@ -14,7 +14,6 @@ import (
 	"github.com/TarekDTM/EnergyOptimizer/internal/data"
 	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
 	"github.com/felixge/httpsnoop"
-	"github.com/tomasen/realip"
 
 	"golang.org/x/time/rate"
 )
@@ -78,7 +77,7 @@ func (app *application) rateLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if app.config.limiter.enabled {
 
-			ip := realip.FromRequest(r)
+			ip := app.config.trustedProxies.clientIP(r)
 
 			mu.Lock()
 			if _, found := clients[ip]; !found {
@@ -188,6 +187,27 @@ func (app *application) requirePermission(code string, next http.HandlerFunc) ht
 
 	return app.requireActivatedUser(fn)
 
+}
+
+// securityHeaders sets headers that stop browsers from sniffing, framing or
+// running anything from API responses. The Swagger UI page needs its CDN, so
+// /docs gets a policy that allows it.
+func (app *application) securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		if r.URL.Path == "/docs" {
+			h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: https:; frame-ancestors 'none'")
+		} else {
+			h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+		}
+		if app.config.env == "production" {
+			h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (app *application) enableCORS(next http.Handler) http.Handler {

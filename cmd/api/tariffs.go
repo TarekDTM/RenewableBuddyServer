@@ -54,10 +54,12 @@ func (app *application) showTariffSchemeHandler(w http.ResponseWriter, r *http.R
 // createTariffSchemeHandler creates a scheme, optionally with its tiers.
 func (app *application) createTariffSchemeHandler(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Title         string            `json:"title"`
-		Currency      string            `json:"currency"`
-		EffectiveFrom string            `json:"effective_from"`
-		Tiers         []data.TariffTier `json:"tiers"`
+		Title         string             `json:"title"`
+		Currency      string             `json:"currency"`
+		EffectiveFrom string             `json:"effective_from"`
+		Source        string             `json:"source"`
+		Tiers         []data.TariffTier  `json:"tiers"`
+		Groups        []data.TariffGroup `json:"groups"`
 	}
 	if err := app.readJSON(w, r, &input); err != nil {
 		app.badRequestResponse(w, r, err)
@@ -68,7 +70,9 @@ func (app *application) createTariffSchemeHandler(w http.ResponseWriter, r *http
 		Title:         input.Title,
 		Currency:      input.Currency,
 		EffectiveFrom: input.EffectiveFrom,
+		Source:        input.Source,
 		Tiers:         input.Tiers,
+		Groups:        input.Groups,
 	}
 	if scheme.Currency == "" {
 		scheme.Currency = "EGP"
@@ -78,6 +82,9 @@ func (app *application) createTariffSchemeHandler(w http.ResponseWriter, r *http
 	data.ValidateTariffScheme(v, scheme)
 	if input.Tiers != nil {
 		data.ValidateTariffTiers(v, input.Tiers)
+	}
+	if input.Groups != nil {
+		data.ValidateTariffGroups(v, input.Groups)
 	}
 	if !v.Valid() {
 		app.failedValidationResponse(w, r, v.Errors)
@@ -107,6 +114,7 @@ func (app *application) updateTariffSchemeHandler(w http.ResponseWriter, r *http
 		Title         *string `json:"title"`
 		Currency      *string `json:"currency"`
 		EffectiveFrom *string `json:"effective_from"`
+		Source        *string `json:"source"`
 		Version       *int    `json:"version"`
 	}
 	if err := app.readJSON(w, r, &input); err != nil {
@@ -125,6 +133,9 @@ func (app *application) updateTariffSchemeHandler(w http.ResponseWriter, r *http
 	}
 	if input.EffectiveFrom != nil {
 		scheme.EffectiveFrom = *input.EffectiveFrom
+	}
+	if input.Source != nil {
+		scheme.Source = *input.Source
 	}
 
 	v := validator.New()
@@ -172,6 +183,56 @@ func (app *application) replaceTariffTiersHandler(w http.ResponseWriter, r *http
 	}
 
 	err = app.models.TariffSchemes.ReplaceTiers(id, input.Tiers)
+	if err != nil {
+		switch {
+		case errors.Is(err, data.ErrRecordNotFound):
+			app.notFoundResponse(w, r)
+		default:
+			app.serverErrorResponse(w, r, err)
+		}
+		return
+	}
+
+	scheme, err := app.models.TariffSchemes.Get(id)
+	if err != nil {
+		app.serverErrorResponse(w, r, err)
+		return
+	}
+	err = app.writeJSON(w, http.StatusOK, envelope{"data": scheme}, nil)
+	if err != nil {
+		app.serverErrorResponse(w, r, err)
+	}
+}
+
+// replaceTariffGroupsHandler replaces the scheme's consumption groups. An
+// empty list makes the scheme a plain progressive one again.
+func (app *application) replaceTariffGroupsHandler(w http.ResponseWriter, r *http.Request) {
+	id, err := app.readIDParam(r)
+	if err != nil {
+		app.notFoundResponse(w, r)
+		return
+	}
+
+	var input struct {
+		Groups *[]data.TariffGroup `json:"groups"`
+	}
+	if err := app.readJSON(w, r, &input); err != nil {
+		app.badRequestResponse(w, r, err)
+		return
+	}
+
+	v := validator.New()
+	if input.Groups == nil {
+		v.AddError("groups", "must be provided (an empty list removes the groups)")
+	} else if len(*input.Groups) > 0 {
+		data.ValidateTariffGroups(v, *input.Groups)
+	}
+	if !v.Valid() {
+		app.failedValidationResponse(w, r, v.Errors)
+		return
+	}
+
+	err = app.models.TariffSchemes.ReplaceGroups(id, *input.Groups)
 	if err != nil {
 		switch {
 		case errors.Is(err, data.ErrRecordNotFound):

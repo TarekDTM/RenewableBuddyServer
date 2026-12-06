@@ -38,9 +38,13 @@ func demoMode(c *client, db *devDB, tz *time.Location, seed int64, web, mailpit,
 	if err := c.signIn(email, password, mailpit); err != nil {
 		return nil, err
 	}
+	// The demo account is also the development admin, so the admin
+	// dashboard works straight after -demo. Development database only.
 	if db != nil {
-		if err := db.grant(email, "tariffs:write"); err != nil {
-			fmt.Printf("Could not grant tariffs:write (%v); the tiered project will use a flat rate.\n", err)
+		for _, code := range []string{"tariffs:write", "admin:access", "edocs:read", "edocs:write", "metrics:read"} {
+			if err := db.grant(email, code); err != nil {
+				fmt.Printf("Could not grant %s (%v).\n", code, err)
+			}
 		}
 	}
 
@@ -64,7 +68,22 @@ func demoMode(c *client, db *devDB, tz *time.Location, seed int64, web, mailpit,
 		return t
 	}
 	e := &env{c: c}
-	if s, err := e.findOrCreateScheme("Example tiered tariff (not official rates)", []map[string]any{
+	// Prefer the official residential tariff, seeded through the admin API.
+	if err := c.must(200, "POST", "/admin/seed/tariffs", map[string]any{}, nil); err == nil {
+		if schemes, err := c.tariffSchemes(); err == nil {
+			for _, s := range schemes {
+				if s.Title == "Residential (EgyptERA, April 2026)" {
+					id := s.ID
+					schemeID = &id
+				}
+			}
+		}
+	} else {
+		fmt.Printf("Could not seed the official tariffs (%v).\n", err)
+	}
+	if schemeID != nil {
+		fmt.Println("Using the official residential tariff (EgyptERA, April 2026).")
+	} else if s, err := e.findOrCreateScheme("Example tiered tariff (not official rates)", []map[string]any{
 		band(1, "0", "50", "0.68"), band(2, "50", "100", "0.78"), band(3, "100", "200", "0.95"),
 		band(4, "200", "350", "1.55"), band(5, "350", "650", "1.95"), band(6, "650", "", "2.10"),
 	}); err == nil {
