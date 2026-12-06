@@ -1,0 +1,31 @@
+{{define "subject"}}Activate your Renewable Buddy account{{end}}
+{{define "plainBody"}}
+Hi,
+
+Activate your account by opening this link:
+{{.activationURL}}
+
+Or enter this activation code in the app: {{.activationToken}}
+
+The link works once and expires in 3 days.
+
+Thanks,
+The Renewable Buddy Team
+{{end}}
+{{define "htmlBody"}}
+<!doctype html>
+<html>
+<head>
+    <meta name="viewport" content="width=device-width" />
+    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+</head>
+<body>
+    <p>Hi,</p>
+    <p><a href="{{.activationURL}}">Activate your account</a></p>
+    <p>Or enter this activation code in the app: <code>{{.activationToken}}</code></p>
+    <p>The link works once and expires in 3 days.</p>
+    <p>Thanks,</p>
+    <p>The Renewable Buddy Team</p>
+</body>
+</html>
+{{end}}

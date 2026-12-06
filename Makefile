@@ -1,4 +1,4 @@
-include prod.envrc
+-include prod.envrc
 
 
 # ==================================================================================== #
@@ -19,6 +19,11 @@ confirm:
 # DEVELOPMENT
 # ==================================================================================== #
 
+
+## test: run the unit tests
+.PHONY: test
+test:
+	go test ./...
 
 ## run/api: run the cmd/api application
 .PHONY: run/api
@@ -47,11 +52,31 @@ db/migrations/up: confirm
 db/migrations/down: confirm
 	@echo 'Running down migrations...'
 	migrate -path ./migrations -database ${RENEWABLE_BUDDY_DB_DSN} down	
-## db/migrations/cleanDirty: clean dirty database state
-.PHONY: db/migrations/cleanDirty
-db/migrations/cleanDirty:
-	@echo 'Cleaning dirty database state...'
-	migrate -path ./migrations -database ${RENEWABLE_BUDDY_DB_DSN} force 1
+## db/migrations/force version=$1: mark the database as being at a migration version (after fixing a failed migration by hand)
+.PHONY: db/migrations/force
+db/migrations/force: confirm
+	@echo 'Forcing migration version ${version}...'
+	migrate -path ./migrations -database ${RENEWABLE_BUDDY_DB_DSN} force ${version}
+
+## docker/up: start the local stack (TimescaleDB, migrations, Mailpit, API)
+.PHONY: docker/up
+docker/up:
+	docker compose up --build -d
+
+## docker/down: stop the local stack (add -v by hand to wipe the database)
+.PHONY: docker/down
+docker/down:
+	docker compose down
+
+## sim: run every device-simulator scenario against the local stack (sim scenario=name to run one)
+.PHONY: sim
+sim:
+	go run ./cmd/simulator -scenario $(or $(scenario),all)
+
+## sim/list: list the device-simulator scenarios
+.PHONY: sim/list
+sim/list:
+	go run ./cmd/simulator -list
 
 # ==================================================================================== #
 # QUALITY CONTROL

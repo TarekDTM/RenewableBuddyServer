@@ -23,10 +23,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
--- ---------------------------------------------------------------------
--- 1. Tariffs (Egyptian residential pricing is tiered and changes often,
---    so keep the rates in data, not in code)
--- ---------------------------------------------------------------------
+
 CREATE TABLE tariff_schemes (
     id             INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     title           VARCHAR(100) NOT NULL,
@@ -44,7 +41,6 @@ CREATE TABLE tariff_tiers (
     PRIMARY KEY (scheme_id, tier_no),
     CHECK (to_kwh IS NULL OR to_kwh > from_kwh)
 );
--- Load current official rates yourself; they changed twice in 2026.
 
 -- ---------------------------------------------------------------------
 -- 2. Projects

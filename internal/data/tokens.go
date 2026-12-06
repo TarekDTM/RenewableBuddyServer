@@ -14,6 +14,7 @@ import (
 const (
 	ScopeActivation     = "activation"
 	ScopeAuthentication = "authentication"
+	ScopePasswordReset  = "password-reset"
 )
 
 type Token struct {
@@ -60,6 +61,18 @@ func (m TokenModel) DeleteAllForUser(scope string, userID int64) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	_, err := m.DB.ExecContext(ctx, query, scope, userID)
+	return err
+}
+
+// DeleteByPlaintext deletes one token, found by its plaintext and scope.
+func (m TokenModel) DeleteByPlaintext(scope string, tokenPlaintext string) error {
+	hash := sha256.Sum256([]byte(tokenPlaintext))
+	query := `DELETE FROM tokens
+	WHERE scope = $1 AND hash = $2`
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, err := m.DB.ExecContext(ctx, query, scope, hash[:])
 	return err
 }
 

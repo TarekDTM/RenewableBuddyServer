@@ -40,7 +40,7 @@ func (app *application) createEnergyDocumentHandler(w http.ResponseWriter, r *ht
 		return
 	}
 	headers := make(http.Header)
-	headers.Set("Location", fmt.Sprintf("/v1/movies/%d", eDoc.ID))
+	headers.Set("Location", fmt.Sprintf("/v1/energy-documents/%d", eDoc.ID))
 	err = app.writeJSON(w, http.StatusCreated, envelope{"data": eDoc}, headers)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
@@ -74,26 +74,24 @@ func (app *application) showEnergyDocumentHandler(w http.ResponseWriter, r *http
 
 func (app *application) listEnergyDocuments(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Title  string
-		Genres []string
+		Title string
 		data.Filters
 	}
 	v := validator.New()
 
 	qs := r.URL.Query()
 	input.Title = app.readString(qs, "title", "")
-	input.Genres = app.readCSV(qs, "genres", []string{})
 	input.Filters.Page = app.readInt(qs, "page", 1, v)
 	input.Filters.PageSize = app.readInt(qs, "page_size", 20, v)
 	input.Filters.Sort = app.readString(qs, "sort", "id")
 	input.Filters.SortSafeList = []string{
-		"id", "title", "year", "-id", "-title", "-year"}
+		"id", "title", "created_at", "-id", "-title", "-created_at"}
 
 	if data.ValidateFilters(v, input.Filters); !v.Valid() {
 		app.failedValidationResponse(w, r, v.Errors)
 		return
 	}
-	edocs, metaData, err := app.models.Edocs.GetAll(input.Title, input.Genres, input.Filters)
+	edocs, metaData, err := app.models.Edocs.GetAll(input.Title, input.Filters)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
@@ -186,7 +184,7 @@ func (app *application) deleteEnergyDocument(w http.ResponseWriter, r *http.Requ
 		}
 		return
 	}
-	err = app.writeJSON(w, http.StatusOK, envelope{"message": "Edoc deleted successfully"}, nil)
+	err = app.writeJSON(w, http.StatusOK, envelope{"message": "energy document deleted successfully"}, nil)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 	}

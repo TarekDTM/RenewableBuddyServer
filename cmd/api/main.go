@@ -3,18 +3,22 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"expvar"
 	"flag"
 	"fmt"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	_ "time/tzdata" // the distroless image has no zoneinfo; savings use IANA zones
 
 	"github.com/TarekDTM/EnergyOptimizer/internal/data"
 	"github.com/TarekDTM/EnergyOptimizer/internal/jsonlogger"
 	"github.com/TarekDTM/EnergyOptimizer/internal/mailer"
+	"github.com/TarekDTM/EnergyOptimizer/internal/pvgis"
 
 	_ "github.com/lib/pq"
 )
@@ -37,7 +41,11 @@ type config struct {
 	cors struct {
 		trustedOrigins []string
 	}
-	limiter struct {
+	// frontendURL is where links in emails point (activation, password reset).
+	frontendURL string
+	// pvgisURL is the PVGIS API used for expected solar output.
+	pvgisURL string
+	limiter  struct {
 		rps     float64
 		burst   int
 		enabled bool
@@ -57,32 +65,55 @@ type application struct {
 	logger *jsonlogger.Logger
 	models data.Models
 	mailer mailer.Mailer
+	pvgis  *pvgis.Client
 	wg     sync.WaitGroup
 }
 
+// envString returns the environment variable, or def when it is unset.
+func envString(key, def string) string {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
+		return v
+	}
+	return def
+}
+
+// envInt returns the environment variable as an int, or def.
+func envInt(key string, def int) int {
+	if v, err := strconv.Atoi(os.Getenv(key)); err == nil {
+		return v
+	}
+	return def
+}
+
 func main() {
-	// Declare an instance of Config to hold command line arguments
+	// Every flag can also come from an environment variable (flags win).
+	// That lets the container image be configured without a shell.
 	var cfg config
-	// Read the Value of port and env from cmd defaults to development and port 4000
-	flag.IntVar(&cfg.port, "port", 4000, "API server port")
-	flag.StringVar(&cfg.env, "env", "development", "Environment (development|staging|production)")
-	flag.StringVar(&cfg.db.dsn, "db-dsn", "", "PostgreSQL DSN")
+	flag.IntVar(&cfg.port, "port", envInt("PORT", 4000), "API server port (env PORT)")
+	flag.StringVar(&cfg.env, "env", envString("APP_ENV", "development"), "Environment (development|staging|production) (env APP_ENV)")
+	flag.StringVar(&cfg.db.dsn, "db-dsn", os.Getenv("RENEWABLE_BUDDY_DB_DSN"), "PostgreSQL DSN (env RENEWABLE_BUDDY_DB_DSN)")
 
 	flag.IntVar(&cfg.db.maxOpenConns, "db-max-open-conns", 25, "PostgreSQL max open connections")
 	flag.IntVar(&cfg.db.maxIdleConns, "db-max-idle-conns", 25, "PostgreSQL max idle connections")
 	flag.StringVar(&cfg.db.maxIdleTime, "db-max-idle-time", "15m", "PostgreSQL max connection idle time")
 
-	flag.Float64Var(&cfg.limiter.rps, "limiter-rps", 2, "Rate limiter maximum requests per second")
-	flag.IntVar(&cfg.limiter.burst, "limiter-burst", 4, "Rate limiter maximum burst")
+	// The dashboard fires several requests at once, so allow a burst.
+	flag.Float64Var(&cfg.limiter.rps, "limiter-rps", 10, "Rate limiter maximum requests per second per IP")
+	flag.IntVar(&cfg.limiter.burst, "limiter-burst", 40, "Rate limiter maximum burst per IP (a project page makes about 10 requests at once)")
 	flag.BoolVar(&cfg.limiter.enabled, "limiter-enabled", true, "enable rate limiter")
 
-	flag.StringVar(&cfg.smtp.host, "smtp-host", "smtp.mailtrap.io", "SMTP host")
-	flag.IntVar(&cfg.smtp.port, "smtp-port", 25, "SMTP port")
-	flag.StringVar(&cfg.smtp.username, "smtp-username", "", "SMTP username")
-	flag.StringVar(&cfg.smtp.password, "smtp-password", "", "SMTP password")
-	flag.StringVar(&cfg.smtp.sender, "smtp-sender", "Greenlight <no-reply@tarek.hoba.oba>", "SMTP sender")
+	flag.StringVar(&cfg.smtp.host, "smtp-host", envString("SMTP_HOST", "smtp.mailtrap.io"), "SMTP host (env SMTP_HOST)")
+	flag.IntVar(&cfg.smtp.port, "smtp-port", envInt("SMTP_PORT", 25), "SMTP port (env SMTP_PORT)")
+	flag.StringVar(&cfg.smtp.username, "smtp-username", os.Getenv("SMTP_USER_NAME"), "SMTP username (env SMTP_USER_NAME)")
+	flag.StringVar(&cfg.smtp.password, "smtp-password", os.Getenv("SMTP_PASSWORD"), "SMTP password (env SMTP_PASSWORD)")
+	flag.StringVar(&cfg.smtp.sender, "smtp-sender", envString("SMTP_SENDER", "Renewable Buddy <no-reply@renewablebuddy.local>"), "SMTP sender (env SMTP_SENDER)")
 
-	flag.Func("cors-trusted-origins", "Trusted CORS origins (space separated)", func(val string) error {
+	flag.StringVar(&cfg.frontendURL, "frontend-url", envString("FRONTEND_URL", "http://localhost:3000"), "Web app base URL used in email links (env FRONTEND_URL)")
+
+	flag.StringVar(&cfg.pvgisURL, "pvgis-url", envString("PVGIS_URL", pvgis.DefaultBaseURL), "PVGIS API base URL (env PVGIS_URL)")
+
+	cfg.cors.trustedOrigins = strings.Fields(os.Getenv("TRUSTED_CORS_ORIGINS"))
+	flag.Func("cors-trusted-origins", "Trusted CORS origins, space separated (env TRUSTED_CORS_ORIGINS)", func(val string) error {
 		cfg.cors.trustedOrigins = strings.Fields(val)
 		return nil
 	})
@@ -97,6 +128,10 @@ func main() {
 	}
 	// Initialize logger
 	logger := jsonlogger.New(os.Stdout, jsonlogger.LevelInfo)
+	cfg.frontendURL = strings.TrimRight(cfg.frontendURL, "/")
+	if cfg.db.dsn == "" {
+		logger.PrintFatal(errors.New("no database DSN: set -db-dsn or RENEWABLE_BUDDY_DB_DSN"), nil)
+	}
 
 	// Init DB
 	db, err := openDP(cfg)
@@ -123,6 +158,7 @@ func main() {
 		logger: logger,
 		models: data.NewModels(db),
 		mailer: mailer.New(cfg.smtp.host, cfg.smtp.port, cfg.smtp.username, cfg.smtp.password, cfg.smtp.sender),
+		pvgis:  pvgis.New(cfg.pvgisURL),
 	}
 	err = app.serve()
 	if err != nil {

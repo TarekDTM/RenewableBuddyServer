@@ -76,7 +76,7 @@ func (e EdocModel) Get(id int64) (*EnergyDocuments, error) {
 	}
 	return &eDoc, nil
 }
-func (e EdocModel) GetAll(title string, genres []string, filters Filters) ([]*EnergyDocuments, Metadata, error) {
+func (e EdocModel) GetAll(title string, filters Filters) ([]*EnergyDocuments, Metadata, error) {
 	query := fmt.Sprintf(`SELECT count(*) OVER(), id, created_at, title, storage_url, about, version
 	FROM energy_document
 	WHERE (to_tsvector('simple',title) @@ plainto_tsquery('simple', $1)  OR $1 = '')

@@ -1,0 +1,1158 @@
+openapi: 3.0.3
+info:
+  title: Renewable Buddy API
+  version: "1.0"
+  description: |
+    API behind the Renewable Buddy web app: accounts, solar projects, electricity tariffs,
+    on-site devices and their telemetry, monthly savings, panel health and expected solar output.
+
+    **Conventions**
+    - Errors look like `{"error": "message"}`, or `{"error": {"field": "message"}}` for
+      validation failures (422).
+    - Decimal values (money, rates, kWh in projects and tariffs) are JSON **strings** so no
+      precision is lost.
+    - User routes take `Authorization: Bearer <token>` from `POST /v1/tokens/authentication`.
+      Devices upload with the `X-Device-Key` header instead.
+    - Requests are rate-limited per client IP (429 with `Retry-After`).
+servers:
+  - url: http://localhost:4000
+    description: Local development (docker compose)
+
+tags:
+  - name: System
+  - name: Users
+  - name: Tokens
+  - name: Projects
+  - name: Tariff schemes
+  - name: Devices
+  - name: Telemetry
+  - name: Analysis
+    description: Savings, panel health and expected solar output
+  - name: Energy documents
+
+paths:
+  /v1/healthcheck:
+    get:
+      tags: [System]
+      summary: Service status
+      security: []
+      responses:
+        "200":
+          description: The API is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: available }
+                  SystemInfo:
+                    type: object
+                    properties:
+                      environment: { type: string, example: development }
+                      version: { type: string }
+
+  # ---------------------------------------------------------------- Users
+  /v1/users:
+    post:
+      tags: [Users]
+      summary: Sign up
+      description: Creates an unactivated account and emails an activation link to `FRONTEND_URL/activate?token=…`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name: { type: string, example: Amina }
+                email: { type: string, format: email }
+                password: { type: string, format: password, minLength: 8, maxLength: 72 }
+      responses:
+        "202":
+          description: Account created; activation email on its way
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/users/activated:
+    put:
+      tags: [Users]
+      summary: Activate an account
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, description: Code from the activation email }
+      responses:
+        "200":
+          description: Account activated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserEnvelope" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/users/me:
+    get:
+      tags: [Users]
+      summary: The signed-in user
+      description: Works for activated and unactivated users.
+      responses:
+        "200":
+          description: The user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserEnvelope" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /v1/users/password:
+    put:
+      tags: [Users]
+      summary: Reset the password
+      description: Uses the token from a password-reset email. Signs out every session.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: { type: string }
+                password: { type: string, format: password, minLength: 8, maxLength: 72 }
+      responses:
+        "200": { $ref: "#/components/responses/Message" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  # ---------------------------------------------------------------- Tokens
+  /v1/tokens/authentication:
+    post:
+      tags: [Tokens]
+      summary: Sign in
+      description: Returns a bearer token valid for 24 hours.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email, example: demo@renewablebuddy.test }
+                password: { type: string, format: password, example: Demo-solar-2026 }
+      responses:
+        "201":
+          description: Token created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Token" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Tokens]
+      summary: Sign out
+      description: Deletes the token used for this request.
+      responses:
+        "200": { $ref: "#/components/responses/Message" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /v1/tokens/activation:
+    post:
+      tags: [Tokens]
+      summary: Re-send the activation email
+      description: Answers the same way whether or not the email belongs to an account.
+      security: []
+      requestBody: { $ref: "#/components/requestBodies/Email" }
+      responses:
+        "202": { $ref: "#/components/responses/Message" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/tokens/password-reset:
+    post:
+      tags: [Tokens]
+      summary: Email a password-reset link
+      description: The link is valid for 45 minutes. Answers the same way whether or not the email belongs to an account.
+      security: []
+      requestBody: { $ref: "#/components/requestBodies/Email" }
+      responses:
+        "202": { $ref: "#/components/responses/Message" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  # ---------------------------------------------------------------- Projects
+  /v1/projects:
+    get:
+      tags: [Projects]
+      summary: List the user's projects
+      parameters:
+        - { name: title, in: query, schema: { type: string }, description: Full-text filter on the title }
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+        - name: sort
+          in: query
+          schema:
+            type: string
+            default: id
+            enum: [id, title, created_at, updated_at, -id, -title, -created_at, -updated_at]
+      responses:
+        "200":
+          description: A page of projects
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Project" }
+                  metadata: { $ref: "#/components/schemas/Metadata" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    post:
+      tags: [Projects]
+      summary: Create a project
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectInput" }
+      responses:
+        "201":
+          description: Created. `Location` points to the new project.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectEnvelope" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/projects/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectID" }
+    get:
+      tags: [Projects]
+      summary: Get a project
+      responses:
+        "200":
+          description: The project
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectEnvelope" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [Projects]
+      summary: Update a project
+      description: |
+        A missing key leaves a field unchanged; `null` clears an optional field. Send `version`
+        to get 409 if someone else changed the project first.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/ProjectInput"
+                - type: object
+                  properties:
+                    version: { type: integer, description: Expected current version }
+      responses:
+        "200":
+          description: The updated project
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectEnvelope" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Projects]
+      summary: Delete a project
+      description: Also deletes its devices and telemetry.
+      responses:
+        "200": { $ref: "#/components/responses/Message" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- Tariffs
+  /v1/tariff-schemes:
+    get:
+      tags: [Tariff schemes]
+      summary: List tariff schemes
+      responses:
+        "200":
+          description: Every scheme with its tiers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/TariffScheme" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Tariff schemes]
+      summary: Create a tariff scheme
+      description: Needs the `tariffs:write` permission.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, currency, effective_from]
+              properties:
+                title: { type: string, example: Residential 2026 }
+                currency: { type: string, example: EGP }
+                effective_from: { type: string, format: date }
+                tiers:
+                  type: array
+                  items: { $ref: "#/components/schemas/TariffTier" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TariffSchemeEnvelope" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/tariff-schemes/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    get:
+      tags: [Tariff schemes]
+      summary: Get a tariff scheme
+      responses:
+        "200":
+          description: The scheme
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TariffSchemeEnvelope" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [Tariff schemes]
+      summary: Update a tariff scheme
+      description: Needs `tariffs:write`. Use `PUT …/tiers` to change the tiers.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string }
+                currency: { type: string }
+                effective_from: { type: string, format: date }
+                version: { type: integer }
+      responses:
+        "200":
+          description: The updated scheme
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TariffSchemeEnvelope" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Tariff schemes]
+      summary: Delete a tariff scheme
+      description: Needs `tariffs:write`. Returns 409 while a project uses the scheme.
+      responses:
+        "200": { $ref: "#/components/responses/Message" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/tariff-schemes/{id}/tiers:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    put:
+      tags: [Tariff schemes]
+      summary: Replace a scheme's tiers
+      description: |
+        Needs `tariffs:write`. Tiers are progressive bands: tier 1 starts at 0 kWh, each tier
+        starts where the previous one ends, and only the last has `to_kwh: null`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tiers]
+              properties:
+                tiers:
+                  type: array
+                  items: { $ref: "#/components/schemas/TariffTier" }
+      responses:
+        "200":
+          description: The scheme with its new tiers
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TariffSchemeEnvelope" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  # ---------------------------------------------------------------- Devices
+  /v1/projects/{id}/devices:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectID" }
+    get:
+      tags: [Devices]
+      summary: List a project's devices
+      responses:
+        "200":
+          description: The devices
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Device" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [Devices]
+      summary: Register a device
+      description: The response holds the device's `api_key`. It is shown only once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_uid]
+              properties:
+                device_uid: { type: string, example: INV-0001 }
+                name: { type: string, nullable: true, example: Roof inverter }
+      responses:
+        "201":
+          description: Registered
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceWithKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/projects/{id}/devices/{device_id}:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectID" }
+      - { $ref: "#/components/parameters/DeviceID" }
+    patch:
+      tags: [Devices]
+      summary: Rename, disable or enable a device
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, nullable: true }
+                is_active: { type: boolean }
+      responses:
+        "200":
+          description: The device
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Device" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Devices]
+      summary: Delete a device
+      responses:
+        "200": { $ref: "#/components/responses/Message" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/projects/{id}/devices/{device_id}/key:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectID" }
+      - { $ref: "#/components/parameters/DeviceID" }
+    post:
+      tags: [Devices]
+      summary: Rotate a device's key
+      description: Returns a new `api_key`; the old one stops working at once.
+      responses:
+        "200":
+          description: The device and its new key
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceWithKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- Telemetry
+  /v1/telemetry:
+    post:
+      tags: [Telemetry]
+      summary: Upload readings (device)
+      description: |
+        Up to 500 readings per request. Each needs `recorded_at` (at most 7 days old) and at
+        least one measurement. A reading whose timestamp was already stored is skipped, so
+        retries are safe. A batch with any invalid reading is rejected whole.
+      security:
+        - deviceKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [readings]
+              properties:
+                readings:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items: { $ref: "#/components/schemas/Reading" }
+      responses:
+        "200":
+          description: Stored
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stored: { type: integer }
+                  skipped: { type: integer, description: Readings whose timestamp was already stored }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/projects/{id}/telemetry:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectID" }
+    get:
+      tags: [Telemetry]
+      summary: Chart series
+      description: |
+        Averages per bucket, from TimescaleDB continuous aggregates. `5min` covers up to 7 days
+        (default the last 24 h); `hour` covers up to 366 days (default the last 7 days).
+      parameters:
+        - name: resolution
+          in: query
+          schema: { type: string, enum: ["5min", hour], default: "5min" }
+        - { name: from, in: query, schema: { type: string, format: date-time }, description: RFC 3339 }
+        - { name: to, in: query, schema: { type: string, format: date-time }, description: RFC 3339; default now }
+      responses:
+        "200":
+          description: The series
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/TelemetryPoint" }
+                  resolution: { type: string }
+                  from: { type: string, format: date-time }
+                  to: { type: string, format: date-time }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/projects/{id}/telemetry/latest:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectID" }
+    get:
+      tags: [Telemetry]
+      summary: Newest reading per device
+      responses:
+        "200":
+          description: One reading per device that has sent any
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/LatestReading" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- Analysis
+  /v1/projects/{id}/savings:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectID" }
+    get:
+      tags: [Analysis]
+      summary: Monthly savings
+      description: |
+        For each month: cost of the whole load under the project's tariff ("without solar")
+        minus the cost of grid imports ("with solar"). Exports are reported but not credited.
+        Values are `null` when a sensor is missing, never zero.
+      parameters:
+        - { name: from, in: query, schema: { type: string, pattern: '^\d{4}-\d{2}$', example: "2026-01" }, description: "YYYY-MM; the range may span at most 24 months" }
+        - { name: to, in: query, schema: { type: string, pattern: '^\d{4}-\d{2}$', example: "2026-12" } }
+        - { $ref: "#/components/parameters/TimeZone" }
+      responses:
+        "200":
+          description: Savings per month and in total
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/SavingsReport" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/projects/{id}/health:
+    parameters:
+      - { $ref: "#/components/parameters/ProjectID" }
+    get:
+      tags: [Analysis]
+      summary: Panel health
+      description: |
+        With a monitoring board, rates output against the measured sunlight (corrected for panel
+        temperature) and compares strings with each other. Without one, compares daily output
+        with the PVGIS typical day and only ever warns.
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 14, default: 7 }, description: Whole local days, today included }
+        - { $ref: "#/components/parameters/TimeZone" }
+      responses:
+        "200":
+          description: The health report
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/HealthReport" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/solar-estimate:
+    get:
+      tags: [Analysis]
+      summary: Expected output of 1 kWp at a location
+      description: |
+        Typical-year output from PVGIS (satellite data 2005–2023) after 14% system losses, with
+        panels at the optimal tilt and direction. Scale the kWh figures by the system size.
+        Locations are rounded to 0.01° and cached for a year.
+      parameters:
+        - { name: latitude, in: query, required: true, schema: { type: number, example: 30.04 } }
+        - { name: longitude, in: query, required: true, schema: { type: number, example: 31.24 } }
+      responses:
+        "200":
+          description: The estimate
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/SolarEstimate" }
+        "422":
+          description: Invalid location, or one PVGIS refuses (such as at sea)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: PVGIS can't be reached
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  # ---------------------------------------------------------------- Energy documents
+  /v1/energy-documents:
+    get:
+      tags: [Energy documents]
+      summary: List energy documents
+      description: Needs `edocs:read` (granted at sign-up).
+      parameters:
+        - { name: title, in: query, schema: { type: string } }
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+        - name: sort
+          in: query
+          schema: { type: string, default: id, enum: [id, title, created_at, -id, -title, -created_at] }
+      responses:
+        "200":
+          description: A page of documents
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/EnergyDocument" }
+                  metadata: { $ref: "#/components/schemas/Metadata" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Energy documents]
+      summary: Create an energy document
+      description: Needs `edocs:write`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EnergyDocumentInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/EnergyDocument" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/energy-documents/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    get:
+      tags: [Energy documents]
+      summary: Get an energy document
+      responses:
+        "200":
+          description: The document
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/EnergyDocument" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [Energy documents]
+      summary: Update an energy document
+      description: Needs `edocs:write`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EnergyDocumentInput" }
+      responses:
+        "200":
+          description: The updated document
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/EnergyDocument" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Energy documents]
+      summary: Delete an energy document
+      description: Needs `edocs:write`.
+      responses:
+        "200": { $ref: "#/components/responses/Message" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /debug/vars:
+    get:
+      tags: [System]
+      summary: Server metrics (expvar)
+      description: Needs `metrics:read`.
+      responses:
+        "200":
+          description: expvar JSON
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+security:
+  - bearerAuth: []
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Token from `POST /v1/tokens/authentication`
+    deviceKey:
+      type: apiKey
+      in: header
+      name: X-Device-Key
+      description: The device's `rbd_…` key, shown when it is registered or its key rotated
+
+  parameters:
+    ProjectID:
+      { name: id, in: path, required: true, schema: { type: integer, format: int64 }, description: Project ID }
+    DeviceID:
+      { name: device_id, in: path, required: true, schema: { type: integer, format: int64 } }
+    Page:
+      { name: page, in: query, schema: { type: integer, minimum: 1, maximum: 10000000, default: 1 } }
+    PageSize:
+      { name: page_size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+    TimeZone:
+      name: tz
+      in: query
+      schema: { type: string, default: UTC, example: Africa/Cairo }
+      description: IANA time zone that splits days and months
+
+  requestBodies:
+    Email:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [email]
+            properties:
+              email: { type: string, format: email }
+
+  responses:
+    Message:
+      description: Done
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              message: { type: string }
+    BadRequest:
+      description: Malformed JSON or unknown fields
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Missing, invalid or expired credentials
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Account not activated, or missing permission
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Not found (or not the user's)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: Edit conflict, duplicate, or the record is still in use
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ValidationFailed:
+      description: Validation failed; `error` maps each field to a message
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ValidationError" }
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error: { type: string }
+    ValidationError:
+      type: object
+      properties:
+        error:
+          type: object
+          additionalProperties: { type: string }
+          example: { email: must be a valid email address }
+    Decimal:
+      type: string
+      pattern: '^-?\d+(\.\d+)?$'
+      example: "1.35"
+    Metadata:
+      type: object
+      properties:
+        current_page: { type: integer }
+        page_size: { type: integer }
+        first_page: { type: integer }
+        last_page: { type: integer }
+        total_records: { type: integer }
+
+    User:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        created_at: { type: string, format: date-time }
+        name: { type: string }
+        email: { type: string, format: email }
+        activated: { type: boolean }
+        version: { type: integer }
+    UserEnvelope:
+      type: object
+      properties:
+        user: { $ref: "#/components/schemas/User" }
+    Token:
+      type: object
+      properties:
+        token: { type: string }
+        expiry: { type: string, format: date-time }
+
+    ProjectInput:
+      type: object
+      description: |
+        On create, `title`, `site_type` and `monthly_bill` are required, plus `tariff_scheme_id`
+        and/or `flat_electricity_rate`. `latitude` and `longitude` go together.
+      properties:
+        title: { type: string, example: Family home }
+        site_type: { type: string, enum: [residential, farm] }
+        monthly_bill: { $ref: "#/components/schemas/Decimal" }
+        tariff_scheme_id: { type: integer, format: int64, nullable: true }
+        flat_electricity_rate: { allOf: [{ $ref: "#/components/schemas/Decimal" }], nullable: true }
+        latitude: { type: number, minimum: -90, maximum: 90, nullable: true }
+        longitude: { type: number, minimum: -180, maximum: 180, nullable: true }
+        daily_load_kwh: { allOf: [{ $ref: "#/components/schemas/Decimal" }], nullable: true }
+        system_kwp: { allOf: [{ $ref: "#/components/schemas/Decimal" }], nullable: true, description: Installed solar capacity }
+    Project:
+      allOf:
+        - $ref: "#/components/schemas/ProjectInput"
+        - type: object
+          properties:
+            id: { type: integer, format: int64 }
+            user_id: { type: integer, format: int64 }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+            version: { type: integer }
+    ProjectEnvelope:
+      type: object
+      properties:
+        data: { $ref: "#/components/schemas/Project" }
+
+    TariffTier:
+      type: object
+      required: [tier_no, from_kwh, rate_per_kwh]
+      properties:
+        tier_no: { type: integer, minimum: 1 }
+        from_kwh: { $ref: "#/components/schemas/Decimal" }
+        to_kwh: { allOf: [{ $ref: "#/components/schemas/Decimal" }], nullable: true, description: "null on the last tier only" }
+        rate_per_kwh: { $ref: "#/components/schemas/Decimal" }
+    TariffScheme:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        currency: { type: string }
+        effective_from: { type: string, format: date }
+        created_at: { type: string, format: date-time }
+        version: { type: integer }
+        tiers:
+          type: array
+          items: { $ref: "#/components/schemas/TariffTier" }
+    TariffSchemeEnvelope:
+      type: object
+      properties:
+        data: { $ref: "#/components/schemas/TariffScheme" }
+
+    Device:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        project_id: { type: integer, format: int64 }
+        device_uid: { type: string }
+        name: { type: string, nullable: true }
+        is_active: { type: boolean }
+        last_seen_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+    DeviceWithKey:
+      type: object
+      properties:
+        data: { $ref: "#/components/schemas/Device" }
+        api_key: { type: string, example: rbd_..., description: Shown only in this response }
+
+    StringReading:
+      type: object
+      required: [index]
+      properties:
+        index: { type: integer, minimum: 1, maximum: 24 }
+        voltage_v: { type: number, nullable: true }
+        current_a: { type: number, nullable: true }
+    Reading:
+      type: object
+      required: [recorded_at]
+      properties:
+        recorded_at: { type: string, format: date-time, description: Not in the future and at most 7 days old }
+        pv_power_watts: { type: number, minimum: 0, nullable: true }
+        battery_soc_pct: { type: number, minimum: 0, maximum: 100, nullable: true }
+        battery_voltage_v: { type: number, nullable: true }
+        load_power_watts: { type: number, minimum: 0, nullable: true }
+        grid_power_watts: { type: number, nullable: true, description: Positive when importing, negative when exporting }
+        panel_temp_c: { type: number, minimum: -40, maximum: 120, nullable: true, description: Monitoring board only }
+        irradiance_wm2: { type: number, minimum: 0, maximum: 1800, nullable: true, description: Sunlight on the panel plane; monitoring board only }
+        strings:
+          type: array
+          description: Each string's DC voltage and current; monitoring board only
+          items: { $ref: "#/components/schemas/StringReading" }
+      example:
+        recorded_at: "2026-12-05T10:00:00Z"
+        pv_power_watts: 1520
+        load_power_watts: 980
+        grid_power_watts: -540
+        battery_soc_pct: 76
+    LatestReading:
+      allOf:
+        - type: object
+          properties:
+            device_id: { type: integer, format: int64 }
+            device_name: { type: string, nullable: true }
+        - $ref: "#/components/schemas/Reading"
+    TelemetryPoint:
+      type: object
+      properties:
+        bucket: { type: string, format: date-time }
+        pv_watts: { type: number, nullable: true }
+        max_pv_watts: { type: number, nullable: true }
+        load_watts: { type: number, nullable: true }
+        grid_watts: { type: number, nullable: true }
+        battery_soc_pct: { type: number, nullable: true }
+        min_battery_soc_pct: { type: number, nullable: true }
+        samples: { type: integer }
+
+    MonthlySavings:
+      type: object
+      properties:
+        month: { type: string, example: "2026-11", description: "YYYY-MM; YYYY-MM..YYYY-MM in the total row" }
+        hours_with_data: { type: integer }
+        pv_kwh: { type: number, nullable: true }
+        load_kwh: { type: number, nullable: true }
+        grid_import_kwh: { type: number, nullable: true }
+        grid_export_kwh: { type: number, nullable: true }
+        cost_without_solar: { allOf: [{ $ref: "#/components/schemas/Decimal" }], nullable: true }
+        cost_with_solar: { allOf: [{ $ref: "#/components/schemas/Decimal" }], nullable: true }
+        savings: { allOf: [{ $ref: "#/components/schemas/Decimal" }], nullable: true }
+    SavingsReport:
+      type: object
+      properties:
+        currency: { type: string }
+        tariff:
+          type: object
+          description: '`{"type":"tiered","scheme_id","title"}` or `{"type":"flat","rate"}`'
+          properties:
+            type: { type: string, enum: [tiered, flat] }
+            scheme_id: { type: integer }
+            title: { type: string }
+            rate: { $ref: "#/components/schemas/Decimal" }
+        timezone: { type: string }
+        months:
+          type: array
+          items: { $ref: "#/components/schemas/MonthlySavings" }
+        total: { $ref: "#/components/schemas/MonthlySavings" }
+        warning: { type: string, description: Present when costs can't be worked out, e.g. a scheme with no tiers }
+
+    Finding:
+      type: object
+      properties:
+        severity: { type: string, enum: [problem, watch, info] }
+        code: { type: string }
+        title: { type: string }
+        detail: { type: string, description: Plain-language explanation and what to do }
+    HealthReport:
+      type: object
+      properties:
+        status: { type: string, enum: [good, watch, problem, not_enough_data] }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        timezone: { type: string }
+        system_kwp: { type: number, nullable: true }
+        performance:
+          type: object
+          nullable: true
+          properties:
+            basis: { type: string, enum: [irradiance_sensor, typical_year] }
+            ratio: { type: number, description: Delivered ÷ expected energy }
+            measured: { type: string, enum: [dc, ac] }
+            actual_kwh: { type: number }
+            expected_kwh: { type: number }
+            bright_hours: { type: number }
+            full_days: { type: integer }
+            good_from: { type: number }
+            watch_from: { type: number }
+        temperature:
+          type: object
+          nullable: true
+          properties:
+            max_c: { type: number }
+            heat_loss_pct: { type: number }
+        inverter:
+          type: object
+          nullable: true
+          properties:
+            efficiency: { type: number }
+        strings:
+          type: array
+          items:
+            type: object
+            properties:
+              device_id: { type: integer, format: int64 }
+              device_name: { type: string }
+              index: { type: integer }
+              voltage_v: { type: number }
+              current_a: { type: number }
+              relative_voltage: { type: number }
+              relative_current: { type: number }
+              status: { type: string, enum: [ok, weak, shaded, low_voltage, dead] }
+              weak_hours: { type: array, items: { type: integer } }
+        days:
+          type: array
+          items:
+            type: object
+            properties:
+              date: { type: string, format: date }
+              ratio: { type: number, nullable: true }
+              energy_kwh: { type: number, nullable: true }
+              irradiation_kwh_m2: { type: number, nullable: true }
+        findings:
+          type: array
+          items: { $ref: "#/components/schemas/Finding" }
+
+    SolarEstimate:
+      type: object
+      properties:
+        latitude: { type: number }
+        longitude: { type: number }
+        source: { type: string }
+        slope_deg: { type: number, description: Panel tilt from horizontal }
+        azimuth_deg: { type: number, description: "0 = south, 90 = west, -90 = east" }
+        system_loss_pct: { type: number }
+        annual_kwh_per_kwp: { type: number }
+        daily_kwh_per_kwp: { type: number }
+        peak_sun_hours: { type: number }
+        months:
+          type: array
+          items:
+            type: object
+            properties:
+              month: { type: integer, minimum: 1, maximum: 12 }
+              daily_kwh_per_kwp: { type: number }
+              monthly_kwh_per_kwp: { type: number }
+              irradiation_kwh_m2_day: { type: number }
+              year_to_year_std_dev_kwh: { type: number }
+
+    EnergyDocumentInput:
+      type: object
+      properties:
+        name: { type: string, description: Stored as the document's title }
+        description: { type: string }
+        storage_url: { type: string, format: uri }
+    EnergyDocument:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        description: { type: string }
+        storage_url: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer }

@@ -36,7 +36,7 @@ func (app *application) notFoundResponse(w http.ResponseWriter, r *http.Request)
 }
 func (app *application) invalidCredentialResponse(w http.ResponseWriter, r *http.Request) {
 	message := "invalid authentication credentials"
-	app.errorResponse(w, r, http.StatusNotFound, message)
+	app.errorResponse(w, r, http.StatusUnauthorized, message)
 }
 func (app *application) invalidAuthenticationTokenResponse(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("WWW-Authenticate", "Bearer")
@@ -65,14 +65,25 @@ func (app *application) failedValidationResponse(w http.ResponseWriter, r *http.
 }
 
 func (app *application) errEditConflictResponse(w http.ResponseWriter, r *http.Request) {
-	message := "unable to update the record due to and edit conflict, please try again"
-	app.errorResponse(w, r, http.StatusUnprocessableEntity, message)
+	message := "unable to update the record due to an edit conflict, please try again"
+	app.errorResponse(w, r, http.StatusConflict, message)
 }
 func (app *application) rateLimitExceededResponse(w http.ResponseWriter, r *http.Request) {
 	message := "rate limit exceeded"
+	// The bucket refills within a second; clients may retry after that.
+	w.Header().Set("Retry-After", "1")
 	app.errorResponse(w, r, http.StatusTooManyRequests, message)
 }
 func (app *application) notPermittedResponse(w http.ResponseWriter, r *http.Request) {
 	message := "Your user account doesn't have the necessary permissions to access this resource"
 	app.errorResponse(w, r, http.StatusForbidden, message)
+}
+
+func (app *application) conflictResponse(w http.ResponseWriter, r *http.Request, message string) {
+	app.errorResponse(w, r, http.StatusConflict, message)
+}
+
+func (app *application) invalidDeviceKeyResponse(w http.ResponseWriter, r *http.Request) {
+	message := "invalid, inactive or missing device key (X-Device-Key header)"
+	app.errorResponse(w, r, http.StatusUnauthorized, message)
 }

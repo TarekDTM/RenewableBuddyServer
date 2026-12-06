@@ -38,9 +38,9 @@ var (
 
 func (m UsersModel) GetByEmail(email string) (*User, error) {
 	query := `
-	SELECT id,name,email,password_hash,activated 
-	FROM users 
-	WHERE email = $1  `
+	SELECT id, created_at, name, email, password_hash, activated, version
+	FROM users
+	WHERE email = $1`
 	var user User
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -48,10 +48,12 @@ func (m UsersModel) GetByEmail(email string) (*User, error) {
 
 	err := m.DB.QueryRowContext(ctx, query, email).Scan(
 		&user.ID,
+		&user.Created_at,
 		&user.Name,
 		&user.Email,
 		&user.Password.hash,
-		&user.Activated)
+		&user.Activated,
+		&user.Version)
 	if err != nil {
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
@@ -77,7 +79,7 @@ func (m UsersModel) Insert(user *User) error {
 
 	if err != nil {
 		switch {
-		case err.Error() == `pq: duplicate key value violates unique constraint "users_email_key"`:
+		case pgErrorCode(err) == pgUniqueViolation && pgConstraint(err) == "users_email_key":
 			return ErrDuplicateEmail
 		default:
 			return err
@@ -107,7 +109,7 @@ func (m UsersModel) Update(user *User) error {
 	err := m.DB.QueryRowContext(ctx, query, args...).Scan(&user.Version)
 	if err != nil {
 		switch {
-		case err.Error() == `pq: duplicate key value violates unique constraint "user_email_key"`:
+		case pgErrorCode(err) == pgUniqueViolation && pgConstraint(err) == "users_email_key":
 			return ErrDuplicateEmail
 		case errors.Is(err, sql.ErrNoRows):
 			return ErrEditConflict
@@ -142,7 +144,7 @@ func (m UsersModel) GetForToken(tokenScope string, tokenPlainText string) (*User
 		&user.Version)
 	if err != nil {
 		switch {
-		case errors.Is(err, ErrRecordNotFound):
+		case errors.Is(err, sql.ErrNoRows):
 			return nil, ErrRecordNotFound
 		default:
 			return nil, err

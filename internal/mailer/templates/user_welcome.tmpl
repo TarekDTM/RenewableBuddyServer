@@ -1,14 +1,18 @@
-{{define "subject"}}Welcome to EnergyOptimizer!{{end}}
+{{define "subject"}}Welcome to Renewable Buddy!{{end}}
 {{define "plainBody"}}
 Hi,
-Thanks for signing up for a EnergyOptimizer account. We're excited to have you on board!
-For future reference, your user ID number is {{.userID}}.
-Please send a request to the `PUT /v1/users/activated` endpoint with the following JSON
-body to activate your account:
-{"token": "{{.activationToken}}"}
-Please note that this is a one-time use token and it will expire in 3 days.
+
+Thanks for signing up for a Renewable Buddy account. We're excited to have you on board!
+
+Activate your account by opening this link:
+{{.activationURL}}
+
+Or enter this activation code in the app: {{.activationToken}}
+
+The link works once and expires in 3 days.
+
 Thanks,
-The EnergyOptimizer Team
+The Renewable Buddy Team
 {{end}}
 {{define "htmlBody"}}
 <!doctype html>
@@ -19,16 +23,12 @@ The EnergyOptimizer Team
 </head>
 <body>
     <p>Hi,</p>
-    <p>Thanks for signing up for a EnergyOptimizer account. We're excited to have you on board!</p>
-    <p>For future reference, your user ID number is {{.userID}}.</p>
-     <p>Please send a request to the <code>PUT /v1/users/activated</code> endpoint with the 
-    following JSON body to activate your account:</p>
-    <pre><code>
-    {"token": "{{.activationToken}}"}
-    </code></pre>
-    <p>Please note that this is a one-time use token and it will expire in 3 days.</p>
+    <p>Thanks for signing up for a Renewable Buddy account. We're excited to have you on board!</p>
+    <p><a href="{{.activationURL}}">Activate your account</a></p>
+    <p>Or enter this activation code in the app: <code>{{.activationToken}}</code></p>
+    <p>The link works once and expires in 3 days.</p>
     <p>Thanks,</p>
-    <p>The EnergyOptimizer Team</p>
+    <p>The Renewable Buddy Team</p>
 </body>
 </html>
 {{end}}

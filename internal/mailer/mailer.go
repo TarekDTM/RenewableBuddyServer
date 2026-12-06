@@ -57,17 +57,16 @@ func (m Mailer) Send(recipient, templateFile string, data interface{}) error {
 	msg.SetBody("text/plain", plainBody.String())
 	msg.AddAlternative("text/html", htmlBody.String())
 
+	// Try up to three times; report the last error if all attempts fail.
 	for i := 1; i <= 3; i++ {
-
 		err = m.dialer.DialAndSend(msg)
-		if err != nil {
-			fmt.Println(err.Error())
-		}
 		if err == nil {
 			return nil
 		}
-		time.Sleep(500 * time.Millisecond)
+		if i < 3 {
+			time.Sleep(500 * time.Millisecond)
+		}
 	}
 
-	return nil
+	return fmt.Errorf("sending %s to recipient failed after 3 attempts: %w", templateFile, err)
 }

@@ -1,84 +1,331 @@
-# EnergyOptimizer
+# Renewable Buddy API
 
-EnergyOptimizer is a Go-based API for managing energy documents, using PostgreSQL as the database.
+Go API behind the Renewable Buddy web app. It handles accounts, solar projects, electricity
+tariffs, on-site devices and their telemetry, and monthly savings. Data lives in PostgreSQL with
+the TimescaleDB extension.
 
-## Features
-
-- RESTful API for CRUD operations on energy documents
-- PostgreSQL database integration
-- Database migrations using [golang-migrate](https://github.com/golang-migrate/migrate)
-- Input validation and error handling
-
-## Getting Started
-
-### Prerequisites
-
-- [Go](https://golang.org/dl/) 1.24 or newer
-- [PostgreSQL](https://www.postgresql.org/download/)
-- [golang-migrate](https://github.com/golang-migrate/migrate) for database migrations
-
-### Installation
-
-1. **Clone the repository:**
-
-    ```sh
-    git clone https://github.com/yourusername/EnergyOptimizer.git
-    cd EnergyOptimizer
-    ```
-
-2. **Install dependencies:**
-
-    ```sh
-    go mod tidy
-    ```
-
-3. **Configure your database:**
-    - Create a PostgreSQL database and user.
-    - Update the DSN in your config or use the `--db-dsn` flag:
-
-      ```text
-      postgres://username:password@localhost:5432/database?sslmode=disable
-      ```
-
-### Running Migrations
-
-Install `golang-migrate` and run migrations:
+## Quick start (Docker)
 
 ```sh
-migrate -source file://path/to/migrations -database postgres://username:password@localhost:5432/database?sslmode=disable up
+docker compose up --build
 ```
 
-### Running the API Server
+| Service  | URL                                    |
+| -------- | -------------------------------------- |
+| API      | http://localhost:4000/v1/healthcheck   |
+| API docs | http://localhost:4000/docs (Swagger UI) |
+| Emails   | http://localhost:8025 (Mailpit catches every email the API sends) |
+| Database | `postgres://renewablebuddy:renewablebuddy@localhost:5433/renewablebuddy` |
+
+The `migrate` service applies `migrations/` before the API starts. The database is on host port
+5433 so it does not clash with a local PostgreSQL. `docker compose down -v` wipes it.
+
+## Running without Docker
+
+Requirements: Go 1.25+, PostgreSQL with TimescaleDB, and
+[golang-migrate](https://github.com/golang-migrate/migrate).
 
 ```sh
-go run ./cmd/api
+make db/migrations/up   # uses RENEWABLE_BUDDY_DB_DSN from prod.envrc
+make run/api
+make test
 ```
 
-You can set flags for configuration, e.g.:
+### Make targets
+
+| Target | What it does |
+| ------ | ------------ |
+| `make docker/up`, `make docker/down` | Start or stop the Docker stack (`docker compose down -v` also wipes the database) |
+| `make run/api` | Run the API with Go |
+| `make test` | Unit tests |
+| `make sim`, `make sim/list` | Simulator scenarios (see [Device simulator](#device-simulator)) |
+| `make db/psql` | Open `psql` on the database |
+| `make db/migrations/new name=…` | Create a migration pair |
+| `make db/migrations/up`, `make db/migrations/down` | Apply all migrations, or revert the last one |
+| `make db/migrations/force version=…` | Mark the database as being at a version, after fixing a failed migration by hand |
+| `make audit` | Tidy and vendor modules, then `go fmt`, `go vet`, `staticcheck` and the tests with `-race` |
+| `make build/api` | Build `bin/api` and `bin/linux_amd64/api`, with the Git version and build time embedded |
+
+## Code layout
+
+| Path | Contents |
+| ---- | -------- |
+| `cmd/api/` | HTTP handlers, routes, middleware (auth, CORS, rate limit, metrics) and the server |
+| `cmd/simulator/` | The device simulator, its test scenarios and the demo account |
+| `internal/data/` | Database models: users, tokens, permissions, projects, tariffs, devices, telemetry, savings, solar estimates |
+| `internal/health/` | Panel-health analysis |
+| `internal/pvgis/` | PVGIS client |
+| `internal/apidocs/` | The OpenAPI spec and the Swagger UI page at `/docs` |
+| `internal/mailer/` | SMTP mailer and the email templates |
+| `internal/validator/`, `internal/jsonlogger/` | Input validation and structured logging |
+| `migrations/` | SQL migrations (golang-migrate) |
+| `docs/monitoring-board.md` | The monitoring-board contract |
+| `vendor/` | Vendored dependencies |
+
+## Configuration
+
+Every setting is a flag with an environment-variable default; a flag wins over the variable.
+
+| Flag                     | Environment variable     | Default                     |
+| ------------------------ | ------------------------ | --------------------------- |
+| `-port`                  | `PORT`                   | `4000`                      |
+| `-env`                   | `APP_ENV`                | `development`               |
+| `-db-dsn`                | `RENEWABLE_BUDDY_DB_DSN` | (required)                  |
+| `-smtp-host`             | `SMTP_HOST`              | `smtp.mailtrap.io`          |
+| `-smtp-port`             | `SMTP_PORT`              | `25`                        |
+| `-smtp-username`         | `SMTP_USER_NAME`         |                             |
+| `-smtp-password`         | `SMTP_PASSWORD`          |                             |
+| `-smtp-sender`           | `SMTP_SENDER`            | `Renewable Buddy <no-reply@renewablebuddy.local>` |
+| `-frontend-url`          | `FRONTEND_URL`           | `http://localhost:3000` (links in emails) |
+| `-cors-trusted-origins`  | `TRUSTED_CORS_ORIGINS`   | none (space separated)      |
+| `-pvgis-url`             | `PVGIS_URL`              | `https://re.jrc.ec.europa.eu/api/v5_3` |
+| `-limiter-rps`, `-limiter-burst`, `-limiter-enabled` | | `10`, `40`, `true` (per client IP; a project page makes about 10 requests at once) |
+| `-db-max-open-conns`, `-db-max-idle-conns`, `-db-max-idle-time` | | `25`, `25`, `15m` |
+| `-version`               |                          | Prints the version and exits |
+
+## API
+
+**Interactive docs:** with the API running, open http://localhost:4000/docs for Swagger UI. You
+can sign in with **Authorize** and try every endpoint there. The OpenAPI 3 spec it renders is at
+`/v1/openapi.yaml`, and you can import it into Postman or a client generator. The spec lives in
+`internal/apidocs/openapi.yaml` and is embedded in the binary. Swagger UI's own files load from a
+CDN (unpkg), so the page needs internet access. `TestOpenAPICoversRoutes` fails if a route in
+`routes.go` has no entry in the spec, so add a new endpoint to both.
+
+Errors look like `{"error": "message"}`, or `{"error": {"field": "message"}}` for validation
+failures (422). Decimal values (money, rates) are JSON strings so no precision is lost.
+Authenticated routes take `Authorization: Bearer <token>`.
+
+### Accounts
+
+| Method | Path | Notes |
+| ------ | ---- | ----- |
+| POST | `/v1/users` | Sign up; emails an activation link to `FRONTEND_URL/activate?token=…` |
+| PUT | `/v1/users/activated` | `{"token"}` activates the account |
+| GET | `/v1/users/me` | The signed-in user, activated or not |
+| PUT | `/v1/users/password` | `{"token","password"}` from a reset email; signs out every session |
+| POST | `/v1/tokens/authentication` | `{"email","password"}` → 24-hour token |
+| DELETE | `/v1/tokens/authentication` | Sign out (deletes the token used) |
+| POST | `/v1/tokens/activation` | `{"email"}` re-sends the activation email |
+| POST | `/v1/tokens/password-reset` | `{"email"}` emails a reset link (45 minutes) |
+
+The activation and reset endpoints answer the same way whether or not the email exists.
+
+### Projects (activated users; each user sees only their own)
+
+| Method | Path |
+| ------ | ---- |
+| GET, POST | `/v1/projects` |
+| GET, PATCH, DELETE | `/v1/projects/:id` |
+
+Fields: `title`, `site_type` (`residential`/`farm`), `monthly_bill`, `tariff_scheme_id` and/or
+`flat_electricity_rate` (at least one), `latitude` + `longitude` (together), `daily_load_kwh`,
+`system_kwp` (installed solar capacity, if any).
+In a PATCH, `null` clears a field and a missing key leaves it unchanged. Send `version` to make
+the update fail with 409 if someone else changed the project first.
+
+### Tariff schemes
+
+| Method | Path | Who |
+| ------ | ---- | --- |
+| GET | `/v1/tariff-schemes`, `/v1/tariff-schemes/:id` | activated users |
+| POST, PATCH, DELETE | `/v1/tariff-schemes[/:id]` | `tariffs:write` |
+| PUT | `/v1/tariff-schemes/:id/tiers` | `tariffs:write` |
+
+Tiers are progressive bands: tier 1 starts at 0 kWh, each tier starts where the previous one
+ends, and only the last has `"to_kwh": null`. No rates are seeded; enter the current official
+rates yourself. A scheme that a project uses cannot be deleted (409).
+
+### Devices and telemetry
+
+| Method | Path | Notes |
+| ------ | ---- | ----- |
+| GET, POST | `/v1/projects/:id/devices` | POST `{"device_uid","name"}` returns `api_key` once |
+| PATCH, DELETE | `/v1/projects/:id/devices/:device_id` | PATCH `{"name","is_active"}` |
+| POST | `/v1/projects/:id/devices/:device_id/key` | New key; the old one stops working |
+| POST | `/v1/telemetry` | Device upload, header `X-Device-Key` |
+| GET | `/v1/projects/:id/telemetry?resolution=5min\|hour&from&to` | Chart buckets (RFC 3339 times) |
+| GET | `/v1/projects/:id/telemetry/latest` | Newest reading per device |
+| GET | `/v1/projects/:id/savings?from=YYYY-MM&to=YYYY-MM&tz=Africa/Cairo` | Monthly savings |
+| GET | `/v1/projects/:id/health?days=7&tz=Africa/Cairo` | Panel health over the last 1–14 days |
+
+A device uploads up to 500 readings at once. Each needs `recorded_at` (no more than 7 days old)
+and at least one of `pv_power_watts`, `battery_soc_pct`, `battery_voltage_v`, `load_power_watts`
+and `grid_power_watts` (positive when importing, negative when exporting). Re-sending a reading
+with the same timestamp is ignored, so a device can safely retry.
+
+The monitoring board on the inverter also sends `irradiance_wm2` (sunlight on the panel plane),
+`panel_temp_c` and `strings` (each string's DC `voltage_v` and `current_a`). See
+[docs/monitoring-board.md](docs/monitoring-board.md) for what it must measure, how to send it, and
+how the health check uses it.
+
+**Panel health** (`/health`, logic in `internal/health`):
+- **With the board:** it rates performance against the measured sunlight, corrected for panel
+  temperature, so clouds don't count as faults. It also compares the strings with each other to
+  find dead, dirty, shaded and bypassed ones, and checks inverter efficiency and the sensors
+  themselves.
+- **Without the board:** it compares daily output with the PVGIS typical day. Weather can't be
+  separated from a fault that way, so it only ever warns, never reports a problem.
+
+The answer has an overall `status` (`good`, `watch`, `problem`, `not_enough_data`) and a list of
+`findings`, each with a plain-language explanation and what to do.
+
+Charts and savings read TimescaleDB continuous aggregates in real-time mode. Readings sent live
+show up immediately. Late readings, such as a batch a device buffered while offline, fall into
+a range that is already aggregated, so they appear only after the next refresh: within 5 minutes
+on the 5-minute series, and within an hour on the hourly series and in savings.
 
 ```sh
-go run ./cmd/api --port=4000 --env=development --db-dsn="postgres://username:password@localhost:5432/database?sslmode=disable"
+curl -X POST localhost:4000/v1/telemetry \
+  -H "X-Device-Key: rbd_..." -H "Content-Type: application/json" \
+  -d '{"readings":[{"recorded_at":"2026-12-05T10:00:00Z","pv_power_watts":1520,"load_power_watts":980,"grid_power_watts":-540,"battery_soc_pct":76}]}'
 ```
 
-### API Endpoints
+**How savings are worked out.** For each calendar month, the hourly averages are summed into
+kWh. "Cost without solar" prices the whole load under the project's tariff. "Cost with solar"
+prices only the energy imported from the grid. Savings is the difference. Exported energy is
+reported but not credited. An hour with only some readings is extrapolated from the readings it
+has. Values are `null` when a sensor is missing, never zero.
 
-- `POST /v1/EnergyDocument` — Create a new energy document
-- `GET /v1/EnergyDocument/:id` — Get an energy document by ID
-- `PUT /v1/EnergyDocument/:id` — Update an energy document
-- `DELETE /v1/EnergyDocument/:id` — Delete an energy document
-- `GET /v1/healthcheck` — Health check endpoint
+### Energy documents and metrics
 
-### Project Structure
+`/v1/energy-documents[/:id]`: reading needs `edocs:read` (granted at sign-up); writing needs
+`edocs:write`. `/debug/vars` (expvar metrics) needs `metrics:read`.
 
-cmd/api/                # Main application entrypoint
-internal/data/          # Database models and queries
-internal/validator/     # Input validation logic
-migrations/             # SQL migration files
+### Granting admin permissions
 
-## Contributing
+```sql
+INSERT INTO user_permissions (user_id, permission_id)
+SELECT u.id, p.id FROM users u, permissions p
+WHERE u.email = 'admin@example.com' AND p.code IN ('tariffs:write', 'edocs:write', 'metrics:read');
+```
 
-Pull requests are welcome! For major changes, please open an issue first to discuss what you would like to change.
+## Device simulator
 
-## License
+`cmd/simulator` plays the part of on-site inverters and meters, so the whole telemetry path can be
+tested without hardware. Its readings are physically consistent. Solar output runs from the site's
+real sunrise to sunset. On a sunny day it adds up to PVGIS's typical day for that month:
+daily kWh per kWp × system size × panel health. The battery charges from surplus and discharges
+into the load, and the grid covers the rest.
 
-[MIT](LICENSE)
+The simulator gets the PVGIS figures through `/v1/solar-estimate`, so it also exercises that
+endpoint and its cache. If PVGIS is unavailable it falls back to 5 kWh per kWp per day, says so, and
+skips the checks that compare output with PVGIS.
+
+### Test every scenario
+
+With the Docker stack running:
+
+```sh
+make sim                       # every scenario (about a minute)
+make sim scenario=device-auth  # one scenario; comma-separate several
+make sim/list                  # what each scenario covers
+```
+
+The scenarios cover clear, cloudy and sunless days, heavy export, sites without a battery or a grid
+meter, two devices on one site, sparse readings, a week of history across a month boundary, a device
+that backfills after going offline, live streaming, retries and duplicates, every kind of invalid
+upload, device-key handling, and tiered and tier-less tariffs. Three scenarios cover the solar
+estimate:
+
+- `solar-estimate` checks the endpoint: the values, caching and the locations it refuses.
+- `expected-output` uploads yesterday as a whole sunny day from healthy panels. It then checks that
+  the API's hourly data comes to within 3% of PVGIS's expectation.
+- `degraded-panels` does the same at 70% health. The output must fall below the 80% at which the
+  web app warns.
+
+Four scenarios play the monitoring board, with sunlight, panel temperature and per-string voltage and
+current that follow the same physics:
+
+- `board-uploads` checks its upload format and validation.
+- `board-healthy` must come out healthy at the simulated 95% performance and 96.5% inverter efficiency.
+- `board-cloudy` makes sure cloudy days aren't reported as faults.
+- `board-faults` injects a dead string, an afternoon-shaded string, a weak string, bypassed panels,
+  dust, heavy dirt, a dirty sensor and a struggling inverter. Each must be found, with the right
+  string named.
+
+In device mode, `-board-strings 3` adds the board's readings for three strings, and `-dead-string 2`
+makes one of them dead.
+
+Each scenario creates a `Sim: <scenario>` project in Cairo with the installed size set, and uploads
+generated readings. It then checks the
+5-minute and hourly charts, the latest readings and the monthly savings against values it computes
+independently from the same readings. A failed check prints the first difference, and the command
+exits with status 1.
+
+On first run the simulator creates its own account, `sim@renewablebuddy.test` /
+`Sim-runner-2026`, activating it through Mailpit. Sign in as that account to look at the scenario
+projects in the web app. Each run replaces the previous run's projects, and `-keep=false` deletes
+them at the end.
+
+The simulator also connects directly to the **development** database (`-db`; by default the
+compose database on port 5433). It uses the connection for two things:
+
+- To refresh the TimescaleDB aggregates straight after each upload, so checks on backfilled
+  readings don't wait for the refresh policies.
+- To grant itself `tariffs:write` for the tariff scenarios.
+
+With `-db none` it uses only the API. Checks on backfilled readings then wait for the policies (up to
+an hour for the hourly view; see `-wait`), and the tariff scenarios are skipped unless the account
+already has `tariffs:write`. Never point `-db` at production.
+
+The simulator's addresses and account can also come from environment variables: `SIM_API_URL`,
+`SIM_WEB_URL`, `SIM_MAILPIT_URL`, `SIM_DB_DSN`, `SIM_EMAIL` and `SIM_PASSWORD`. Other useful
+flags are `-seed` (same seed, same readings), `-tz` (site time zone, default `Africa/Cairo`) and
+`-wait`.
+
+### Drive one real device
+
+To watch the web app update live, register a device on a project in the web app and stream readings
+to it with the key it shows:
+
+```sh
+go run ./cmd/simulator -key rbd_... -backfill 24h -interval 10s
+go run ./cmd/simulator -key rbd_... -weather cloudy -battery 0 -kwp 6
+go run ./cmd/simulator -key rbd_... -backfill 72h -health 0.7   # dusty panels
+```
+
+Set `-kwp`, and `-lat`/`-lon`, to match the project, so the output lines up with what the web
+app expects. Device mode asks PVGIS directly, because it has no account. `-health` scales the output,
+for example 0.7 for dusty or faulty panels. `-backfill` first uploads that much history, up to 7 days. The command then sends a reading every
+`-interval` until Ctrl-C, or until `-count` readings have been sent. Run with `-h` for every flag.
+
+### Expected solar output
+
+| Method | Path | |
+| ------ | ---- | - |
+| GET | `/v1/solar-estimate?latitude=30.04&longitude=31.24` | Activated users |
+
+This returns what a 1 kWp system would produce at the location in a typical year: per month and
+for the whole year, after 14% system losses, with panels at the optimal tilt and direction. Scale
+the kWh figures by the system size. The data comes from [PVGIS](https://re.jrc.ec.europa.eu/pvg_tools/),
+the European Commission's free photovoltaic calculator, which uses satellite irradiance for
+2005–2023 (PVGIS-SARAH3: Europe, Africa and most of Asia).
+
+Locations are rounded to 0.01° (about 1 km). Each one is fetched from PVGIS once and cached in
+`solar_estimates` for a year. A location PVGIS refuses, such as one at sea, returns 422 with its
+reason. If PVGIS can't be reached the endpoint returns 503, and the web app falls back to a rule of
+thumb and says so.
+
+### Demo account
+
+```sh
+go run ./cmd/simulator -demo
+```
+
+This fills `demo@renewablebuddy.test` / `Demo-solar-2026` (created and activated on first run)
+with seven example projects covering every state of the web app:
+- tiered and flat tariffs, a farm;
+- two sites with a monitoring board: one with dust and a shaded string, one with a dead string;
+- under-performing panels without a board;
+- a planned site with no devices, and one with no location.
+
+It then keeps two of the devices streaming live until Ctrl-C (`-demo-live=false` stops after
+seeding). Re-running it replaces the account's projects.
+
+## Migrations
+
+`000001`–`000006` create the base schema. `000007` brings projects, devices and the
+telemetry aggregates up to date with the code. `000008` adds the permissions above. `000009` adds
+`projects.system_kwp` and the PVGIS cache. `000010` adds the board's fields to `telemetry_logs` and
+the `string_readings` hypertable. A database already at version 6 only needs `migrate up`.
