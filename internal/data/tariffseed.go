@@ -18,9 +18,14 @@ const officialSource = "EgyptERA, Electricity Tariff Starting From April 2026: h
 // separate service fees for 101-200, 201-350 and 351-650, so those are
 // three groups with the same bands and different fees.
 //
-// Not included: the consumption stamp of 3 pt/kWh that applies to
-// non-residential consumers, and the 9 EGP fee for zero or closed meters.
+// Also on the page: a consumption stamp of 3 pt/kWh for "all consumers
+// except residential and industrialists", described as for commercial and
+// lighting purposes, so it is on the commercial scheme; the page does not
+// say whether irrigation pays it, so irrigation is left without. And a
+// 9 EGP "zero and closed" fee, listed for residential and commercial only,
+// which is what a month with no consumption costs.
 func OfficialTariffs() []TariffScheme {
+	zeroFee := decimal.RequireFromString("9")
 	residentialMid := []TariffTier{
 		tier(1, "0", "200", "0.95"),
 		tier(2, "200", "350", "1.55"),
@@ -36,6 +41,7 @@ func OfficialTariffs() []TariffScheme {
 			Currency:      "EGP",
 			EffectiveFrom: "2026-04-01",
 			Source:        officialSource,
+			ZeroMonthFee:  &zeroFee,
 			Groups: []TariffGroup{
 				group(1, "0", "50", "1", tier(1, "0", "", "0.68")),
 				group(2, "50", "100", "2", tier(1, "0", "50", "0.68"), tier(2, "50", "", "0.78")),
@@ -51,6 +57,8 @@ func OfficialTariffs() []TariffScheme {
 			Currency:      "EGP",
 			EffectiveFrom: "2026-04-01",
 			Source:        officialSource,
+			StampPerKWh:   decimal.RequireFromString("0.03"),
+			ZeroMonthFee:  &zeroFee,
 			Groups: []TariffGroup{
 				group(1, "0", "100", "5", tier(1, "0", "", "1.62")),
 				group(2, "100", "250", "15", tier(1, "0", "", "2.16")),

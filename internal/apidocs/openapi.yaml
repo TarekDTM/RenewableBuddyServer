@@ -324,6 +324,8 @@ paths:
                 currency: { type: string, example: EGP }
                 effective_from: { type: string, format: date }
                 source: { type: string, description: Where the rates come from }
+                stamp_per_kwh: { allOf: [{ $ref: "#/components/schemas/Decimal" }], description: "Duty added to every kWh (default 0)" }
+                zero_month_fee: { allOf: [{ $ref: "#/components/schemas/Decimal" }], nullable: true, description: "What a month with 0 kWh costs instead of the first group's fee; null = none" }
                 tiers:
                   type: array
                   items: { $ref: "#/components/schemas/TariffTier" }
@@ -367,6 +369,8 @@ paths:
                 currency: { type: string }
                 effective_from: { type: string, format: date }
                 source: { type: string }
+                stamp_per_kwh: { $ref: "#/components/schemas/Decimal" }
+                zero_month_fee: { allOf: [{ $ref: "#/components/schemas/Decimal" }], nullable: true, description: "null removes the fee" }
                 version: { type: integer }
       responses:
         "200":
@@ -1187,6 +1191,11 @@ components:
         created_at: { type: string, format: date-time }
         version: { type: integer }
         source: { type: string }
+        stamp_per_kwh: { allOf: [{ $ref: "#/components/schemas/Decimal" }], description: Duty added to every kWh on top of the energy rate }
+        zero_month_fee:
+          allOf: [{ $ref: "#/components/schemas/Decimal" }]
+          nullable: true
+          description: What a month with no consumption costs, instead of the first group's fee. Null when the scheme has none
         tiers:
           type: array
           description: Progressive bands, used when `groups` is empty

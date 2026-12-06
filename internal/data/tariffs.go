@@ -38,6 +38,11 @@ type TariffScheme struct {
 	CreatedAt     time.Time `json:"created_at"`
 	Version       int       `json:"version"`
 	Source        string    `json:"source"` // where the rates come from
+	// StampPerKWh is a duty added to every kWh on top of the energy rate.
+	StampPerKWh decimal.Decimal `json:"stamp_per_kwh"`
+	// ZeroMonthFee, when set, is what a month with no consumption costs,
+	// instead of the first group's fee.
+	ZeroMonthFee *decimal.Decimal `json:"zero_month_fee"`
 	// Tiers are progressive bands for every month. Used when Groups is empty.
 	Tiers []TariffTier `json:"tiers"`
 	// Groups, when present, price each month by the group its total
@@ -63,14 +68,22 @@ func (s *TariffScheme) HasRates() bool {
 	return len(s.Groups) > 0 || len(s.Tiers) > 0
 }
 
-// Cost is what a month's total consumption costs under the scheme,
-// including the group's monthly fee.
+// Cost is what a month's total consumption costs under the scheme:
+// the energy charge, the group's monthly fee and the stamp on every kWh.
+// A month with no consumption costs ZeroMonthFee when the scheme has one.
 func (s *TariffScheme) Cost(kwh decimal.Decimal) decimal.Decimal {
+	if !kwh.IsPositive() && s.ZeroMonthFee != nil {
+		return *s.ZeroMonthFee
+	}
+	stamp := decimal.Zero
+	if kwh.IsPositive() {
+		stamp = s.StampPerKWh.Mul(kwh)
+	}
 	if len(s.Groups) == 0 {
-		return TieredCost(s.Tiers, kwh)
+		return TieredCost(s.Tiers, kwh).Add(stamp)
 	}
 	g := s.groupFor(kwh)
-	return TieredCost(g.Tiers, kwh).Add(g.MonthlyFee)
+	return TieredCost(g.Tiers, kwh).Add(g.MonthlyFee).Add(stamp)
 }
 
 func (s *TariffScheme) groupFor(kwh decimal.Decimal) *TariffGroup {
@@ -95,6 +108,10 @@ func ValidateTariffScheme(v *validator.Validator, s *TariffScheme) {
 	_, err := time.Parse(dateLayout, s.EffectiveFrom)
 	v.Check(err == nil, "effective_from", "must be a date in YYYY-MM-DD format")
 	v.Check(utf8.RuneCountInString(s.Source) <= 500, "source", "must not be more than 500 characters long")
+	v.Check(!s.StampPerKWh.IsNegative() && s.StampPerKWh.LessThan(maxRate), "stamp_per_kwh", "must be between 0 and 999999.9999")
+	if s.ZeroMonthFee != nil {
+		v.Check(!s.ZeroMonthFee.IsNegative() && s.ZeroMonthFee.LessThan(maxKWhBound), "zero_month_fee", "must be between 0 and 99999999.99")
+	}
 }
 
 // ValidateTariffGroups checks that the groups cover every monthly total
@@ -186,9 +203,9 @@ func (m TariffSchemesModel) Insert(s *TariffScheme) error {
 	}
 	defer tx.Rollback()
 
-	err = tx.QueryRowContext(ctx, `INSERT INTO tariff_schemes (title, currency, effective_from, source)
-	VALUES ($1, $2, $3, $4)
-	RETURNING id, created_at, version`, s.Title, s.Currency, s.EffectiveFrom, s.Source).
+	err = tx.QueryRowContext(ctx, `INSERT INTO tariff_schemes (title, currency, effective_from, source, stamp_per_kwh, zero_month_fee)
+	VALUES ($1, $2, $3, $4, $5, $6)
+	RETURNING id, created_at, version`, s.Title, s.Currency, s.EffectiveFrom, s.Source, s.StampPerKWh, s.ZeroMonthFee).
 		Scan(&s.ID, &s.CreatedAt, &s.Version)
 	if err != nil {
 		return err
@@ -247,7 +264,7 @@ func (m TariffSchemesModel) Get(id int64) (*TariffScheme, error) {
 	if id < 1 {
 		return nil, ErrRecordNotFound
 	}
-	query := `SELECT id, title, currency, effective_from, created_at, version, source
+	query := `SELECT id, title, currency, effective_from, created_at, version, source, stamp_per_kwh, zero_month_fee
 	FROM tariff_schemes
 	WHERE id = $1`
 
@@ -257,7 +274,7 @@ func (m TariffSchemesModel) Get(id int64) (*TariffScheme, error) {
 	var s TariffScheme
 	var effective time.Time
 	err := m.DB.QueryRowContext(ctx, query, id).Scan(
-		&s.ID, &s.Title, &s.Currency, &effective, &s.CreatedAt, &s.Version, &s.Source)
+		&s.ID, &s.Title, &s.Currency, &effective, &s.CreatedAt, &s.Version, &s.Source, &s.StampPerKWh, &s.ZeroMonthFee)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrRecordNotFound
@@ -287,7 +304,7 @@ func (m TariffSchemesModel) Get(id int64) (*TariffScheme, error) {
 
 // GetAll returns every scheme, newest first, with its tiers.
 func (m TariffSchemesModel) GetAll() ([]*TariffScheme, error) {
-	query := `SELECT id, title, currency, effective_from, created_at, version, source
+	query := `SELECT id, title, currency, effective_from, created_at, version, source, stamp_per_kwh, zero_month_fee
 	FROM tariff_schemes
 	ORDER BY effective_from DESC, id DESC`
 
@@ -305,7 +322,7 @@ func (m TariffSchemesModel) GetAll() ([]*TariffScheme, error) {
 	for rows.Next() {
 		var s TariffScheme
 		var effective time.Time
-		if err := rows.Scan(&s.ID, &s.Title, &s.Currency, &effective, &s.CreatedAt, &s.Version, &s.Source); err != nil {
+		if err := rows.Scan(&s.ID, &s.Title, &s.Currency, &effective, &s.CreatedAt, &s.Version, &s.Source, &s.StampPerKWh, &s.ZeroMonthFee); err != nil {
 			return nil, err
 		}
 		s.EffectiveFrom = effective.Format(dateLayout)
@@ -416,14 +433,14 @@ func (m TariffSchemesModel) tiersFor(ctx context.Context, schemeIDs []int64) (ma
 
 func (m TariffSchemesModel) Update(s *TariffScheme) error {
 	query := `UPDATE tariff_schemes
-	SET title = $1, currency = $2, effective_from = $3, source = $4, version = version + 1
-	WHERE id = $5 AND version = $6
+	SET title = $1, currency = $2, effective_from = $3, source = $4, stamp_per_kwh = $5, zero_month_fee = $6, version = version + 1
+	WHERE id = $7 AND version = $8
 	RETURNING version`
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	err := m.DB.QueryRowContext(ctx, query, s.Title, s.Currency, s.EffectiveFrom, s.Source, s.ID, s.Version).Scan(&s.Version)
+	err := m.DB.QueryRowContext(ctx, query, s.Title, s.Currency, s.EffectiveFrom, s.Source, s.StampPerKWh, s.ZeroMonthFee, s.ID, s.Version).Scan(&s.Version)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrEditConflict

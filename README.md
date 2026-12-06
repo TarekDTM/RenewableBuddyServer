@@ -157,7 +157,12 @@ A scheme prices a month in one of two ways:
   groups they take precedence over its tiers, and the savings report's tariff `type` is
   `grouped`.
 
-A scheme without either has no rates: projects can't be priced with it, and savings come back
+Two optional charges apply on top of either way:
+- `stamp_per_kwh`: a duty added to every kWh (EgyptERA's consumption stamp). Default 0.
+- `zero_month_fee`: what a month with no consumption costs, instead of the first group's fee
+  (EgyptERA's "zero and closed" fee). `null` for none; `PATCH` with `null` removes it.
+
+A scheme without tiers or groups has no rates: projects can't be priced with it, and savings come back
 with a warning instead of costs. `source` records where the rates come from. A scheme that a
 project uses cannot be deleted (409).
 
@@ -165,9 +170,12 @@ project uses cannot be deleted (409).
 tariffs from https://egyptera.org/en/TarrifApril2026.aspx (`internal/data/tariffseed.go`):
 residential (seven consumption groups, fees 1–40 EGP), commercial (five groups, fees 5–40 EGP)
 and low-voltage irrigation (2.65 EGP/kWh, fee 4 EGP). The page gives no day, so
-`effective_from` is 2026-04-01. Not modelled: the 3 pt/kWh consumption stamp on non-residential
-bills and the 9 EGP fee for meters with zero or no consumption. Existing schemes with the same
-title are skipped unless the body is `{"replace": true}`. Check the rates against the regulator
+`effective_from` is 2026-04-01. Commercial pays the 3 pt/kWh consumption stamp (the page applies
+it to "all consumers except residential and industrialists", for commercial and lighting
+purposes); irrigation is left without it, because the page doesn't say whether it applies.
+Residential and commercial have the 9 EGP fee for a month with zero consumption; the page lists
+it for those two only. Not modelled: the 3 EGP yearly import stamp. Existing schemes with the same
+title are skipped unless the body is `{"replace": true}`, which also resets the stamp and fee. Check the rates against the regulator
 before relying on them.
 
 ### Devices and telemetry
@@ -381,5 +389,6 @@ access, so it can sign in to the admin dashboard.
 telemetry aggregates up to date with the code. `000008` adds the permissions above. `000009` adds
 `projects.system_kwp` and the PVGIS cache. `000010` adds the board's fields to `telemetry_logs` and
 the `string_readings` hypertable. `000011` adds tariff consumption groups (`tariff_groups`,
-`tariff_group_tiers`), `tariff_schemes.source` and the `admin:access` permission. A database
+`tariff_group_tiers`), `tariff_schemes.source` and the `admin:access` permission. `000012` adds
+`tariff_schemes.stamp_per_kwh` and `zero_month_fee`. A database
 already at version 6 only needs `migrate up`.

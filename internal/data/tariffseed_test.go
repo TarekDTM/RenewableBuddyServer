@@ -21,7 +21,7 @@ func TestOfficialTariffsAreValid(t *testing.T) {
 func TestResidentialGroupedCost(t *testing.T) {
 	res := OfficialTariffs()[0]
 	cases := []struct{ kwh, want string }{
-		{"0", "1"},             // group 1 fee only
+		{"0", "9"},             // zero and closed fee
 		{"40", "28.2"},         // 40 x 0.68 + 1
 		{"50", "35"},           // 50 x 0.68 + 1
 		{"80", "59.4"},         // 34 + 30 x 0.78 + 2
@@ -44,15 +44,37 @@ func TestResidentialGroupedCost(t *testing.T) {
 func TestCommercialGroupedCost(t *testing.T) {
 	com := OfficialTariffs()[1]
 	cases := []struct{ kwh, want string }{
-		{"100", "167"},   // 100 x 1.62 + 5
-		{"200", "447"},   // 200 x 2.16 + 15
-		{"800", "2157"},  // 600 x 2.64 + 200 x 2.74 + 25 = 1584 + 548 + 25
-		{"2000", "5620"}, // 2000 x 2.79 + 40
+		{"0", "9"},       // zero and closed fee
+		{"100", "170"},   // 100 x 1.62 + 5 + 100 x 0.03 stamp
+		{"200", "453"},   // 200 x 2.16 + 15 + 6
+		{"800", "2181"},  // 600 x 2.64 + 200 x 2.74 + 25 + 24 = 1584 + 548 + 25 + 24
+		{"2000", "5680"}, // 2000 x 2.79 + 40 + 60
 	}
 	for _, c := range cases {
 		if got := com.Cost(d(c.kwh)); !got.Equal(d(c.want)) {
 			t.Errorf("Cost(%s kWh) = %s, want %s", c.kwh, got, c.want)
 		}
+	}
+}
+
+func TestIrrigationHasNoZeroFeeOrStamp(t *testing.T) {
+	irr := OfficialTariffs()[2]
+	if got := irr.Cost(d("0")); !got.Equal(d("4")) {
+		t.Errorf("Cost(0) = %s, want 4 (the monthly fee)", got)
+	}
+	if got := irr.Cost(d("100")); !got.Equal(d("269")) {
+		t.Errorf("Cost(100) = %s, want 269", got)
+	}
+}
+
+func TestStampAndZeroFeeOnProgressiveScheme(t *testing.T) {
+	fee := d("5")
+	s := TariffScheme{Tiers: testTiers, StampPerKWh: d("0.1"), ZeroMonthFee: &fee}
+	if got := s.Cost(d("0")); !got.Equal(d("5")) {
+		t.Errorf("Cost(0) = %s, want 5", got)
+	}
+	if got := s.Cost(d("250")); !got.Equal(d("413")) {
+		t.Errorf("Cost(250) = %s, want 413", got)
 	}
 }
 

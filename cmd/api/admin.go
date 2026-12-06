@@ -278,6 +278,8 @@ func (app *application) adminSeedTariffsHandler(w http.ResponseWriter, r *http.R
 			existing.EffectiveFrom = official.EffectiveFrom
 			existing.Source = official.Source
 			existing.Currency = official.Currency
+			existing.StampPerKWh = official.StampPerKWh
+			existing.ZeroMonthFee = official.ZeroMonthFee
 			if err := app.models.TariffSchemes.Update(existing); err != nil {
 				app.serverErrorResponse(w, r, err)
 				return

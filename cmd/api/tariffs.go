@@ -7,6 +7,7 @@ import (
 
 	"github.com/TarekDTM/EnergyOptimizer/internal/data"
 	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
+	"github.com/shopspring/decimal"
 )
 
 func (app *application) listTariffSchemesHandler(w http.ResponseWriter, r *http.Request) {
@@ -58,6 +59,8 @@ func (app *application) createTariffSchemeHandler(w http.ResponseWriter, r *http
 		Currency      string             `json:"currency"`
 		EffectiveFrom string             `json:"effective_from"`
 		Source        string             `json:"source"`
+		StampPerKWh   decimal.Decimal    `json:"stamp_per_kwh"`
+		ZeroMonthFee  *decimal.Decimal   `json:"zero_month_fee"`
 		Tiers         []data.TariffTier  `json:"tiers"`
 		Groups        []data.TariffGroup `json:"groups"`
 	}
@@ -71,6 +74,8 @@ func (app *application) createTariffSchemeHandler(w http.ResponseWriter, r *http
 		Currency:      input.Currency,
 		EffectiveFrom: input.EffectiveFrom,
 		Source:        input.Source,
+		StampPerKWh:   input.StampPerKWh,
+		ZeroMonthFee:  input.ZeroMonthFee,
 		Tiers:         input.Tiers,
 		Groups:        input.Groups,
 	}
@@ -111,11 +116,13 @@ func (app *application) updateTariffSchemeHandler(w http.ResponseWriter, r *http
 	}
 
 	var input struct {
-		Title         *string `json:"title"`
-		Currency      *string `json:"currency"`
-		EffectiveFrom *string `json:"effective_from"`
-		Source        *string `json:"source"`
-		Version       *int    `json:"version"`
+		Title         *string          `json:"title"`
+		Currency      *string          `json:"currency"`
+		EffectiveFrom *string          `json:"effective_from"`
+		Source        *string          `json:"source"`
+		StampPerKWh   *decimal.Decimal `json:"stamp_per_kwh"`
+		ZeroMonthFee  nullableDecimal  `json:"zero_month_fee"` // null clears it
+		Version       *int             `json:"version"`
 	}
 	if err := app.readJSON(w, r, &input); err != nil {
 		app.badRequestResponse(w, r, err)
@@ -136,6 +143,12 @@ func (app *application) updateTariffSchemeHandler(w http.ResponseWriter, r *http
 	}
 	if input.Source != nil {
 		scheme.Source = *input.Source
+	}
+	if input.StampPerKWh != nil {
+		scheme.StampPerKWh = *input.StampPerKWh
+	}
+	if input.ZeroMonthFee.set {
+		scheme.ZeroMonthFee = input.ZeroMonthFee.value
 	}
 
 	v := validator.New()
@@ -276,4 +289,25 @@ func (app *application) deleteTariffSchemeHandler(w http.ResponseWriter, r *http
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 	}
+}
+
+// nullableDecimal is an optional JSON field that can also be set to null:
+// set tells whether the field was sent, value is nil when it was null.
+type nullableDecimal struct {
+	set   bool
+	value *decimal.Decimal
+}
+
+func (n *nullableDecimal) UnmarshalJSON(b []byte) error {
+	n.set = true
+	if string(b) == "null" {
+		n.value = nil
+		return nil
+	}
+	var d decimal.Decimal
+	if err := d.UnmarshalJSON(b); err != nil {
+		return err
+	}
+	n.value = &d
+	return nil
 }
