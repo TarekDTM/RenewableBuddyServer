@@ -15,10 +15,10 @@ import (
 	"time"
 	_ "time/tzdata" // the distroless image has no zoneinfo; savings use IANA zones
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/data"
-	"github.com/TarekDTM/EnergyOptimizer/internal/jsonlogger"
-	"github.com/TarekDTM/EnergyOptimizer/internal/mailer"
-	"github.com/TarekDTM/EnergyOptimizer/internal/pvgis"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/data"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/jsonlogger"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/mailer"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/pvgis"
 
 	_ "github.com/lib/pq"
 )
@@ -45,6 +45,9 @@ type config struct {
 	trustedProxies trustedProxies
 	// frontendURL is where links in emails point (activation, password reset).
 	frontendURL string
+	// cookieSecure marks the session cookie Secure (HTTPS only). Off in
+	// development, where the API runs on plain http://localhost.
+	cookieSecure bool
 	// pvgisURL is the PVGIS API used for expected solar output.
 	pvgisURL string
 	limiter  struct {
@@ -112,6 +115,8 @@ func main() {
 
 	flag.StringVar(&cfg.frontendURL, "frontend-url", envString("FRONTEND_URL", "http://localhost:3000"), "Web app base URL used in email links (env FRONTEND_URL)")
 
+	flag.BoolVar(&cfg.cookieSecure, "cookie-secure", envString("COOKIE_SECURE", "") != "false" && envString("APP_ENV", "development") != "development",
+		"mark the session cookie Secure, HTTPS only (default: on except in development) (env COOKIE_SECURE=false to turn off)")
 	flag.StringVar(&cfg.pvgisURL, "pvgis-url", envString("PVGIS_URL", pvgis.DefaultBaseURL), "PVGIS API base URL (env PVGIS_URL)")
 
 	cfg.cors.trustedOrigins = strings.Fields(os.Getenv("TRUSTED_CORS_ORIGINS"))

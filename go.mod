@@ -1,4 +1,4 @@
-module github.com/TarekDTM/EnergyOptimizer
+module github.com/TarekDTM/RenewableBuddyServer
 
 go 1.25.1
 

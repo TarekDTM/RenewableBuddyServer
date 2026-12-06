@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/data"
-	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/data"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/validator"
 	"github.com/felixge/httpsnoop"
 
 	"golang.org/x/time/rate"
@@ -101,9 +101,35 @@ func (app *application) authenticate(next http.Handler) http.Handler {
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Authorization")
+		w.Header().Add("Vary", "Cookie")
 		authorizationHeader := r.Header.Get("Authorization")
 
 		if authorizationHeader == "" {
+			// A browser session: the token is in the httpOnly cookie. A
+			// missing, malformed or expired one leaves the visitor signed
+			// out (and clears it), so it never blocks signing in again.
+			if token := sessionToken(r); token != "" {
+				v := validator.New()
+				data.ValidateTokenPlainText(v, token)
+				var user *data.User
+				var err error
+				if v.Valid() {
+					user, err = app.models.Users.GetForToken(r.Context(), data.ScopeAuthentication, token)
+				}
+				switch {
+				case v.Valid() && err == nil:
+					if !app.cookieOriginAllowed(r) {
+						app.notPermittedResponse(w, r)
+						return
+					}
+					next.ServeHTTP(w, app.contextSetUser(r, user))
+					return
+				case err != nil && !errors.Is(err, data.ErrRecordNotFound):
+					app.serverErrorResponse(w, r, err)
+					return
+				}
+				app.clearSessionCookie(w)
+			}
 			r = app.contextSetUser(r, data.AnonymousUser)
 			next.ServeHTTP(w, r)
 			return
@@ -121,7 +147,7 @@ func (app *application) authenticate(next http.Handler) http.Handler {
 			app.invalidAuthenticationTokenResponse(w, r)
 			return
 		}
-		user, err := app.models.Users.GetForToken(data.ScopeAuthentication, token)
+		user, err := app.models.Users.GetForToken(r.Context(), data.ScopeAuthentication, token)
 		if err != nil {
 			switch {
 			case errors.Is(err, data.ErrRecordNotFound):
@@ -171,7 +197,7 @@ func (app *application) requirePermission(code string, next http.HandlerFunc) ht
 
 		user := app.contextGetUser(r)
 
-		permissions, err := app.models.Permissions.GetAllForUser(user.ID)
+		permissions, err := app.models.Permissions.GetAllForUser(r.Context(), user.ID)
 		if err != nil {
 			app.serverErrorResponse(w, r, err)
 			return

@@ -25,8 +25,8 @@ type SolarEstimatesModel struct {
 
 // Get returns the cached estimate for the location if it is younger than
 // SolarEstimateMaxAge, or ErrRecordNotFound.
-func (m SolarEstimatesModel) Get(lat, lon float64) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+func (m SolarEstimatesModel) Get(ctx context.Context, lat, lon float64) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	var estimate []byte
@@ -40,8 +40,8 @@ func (m SolarEstimatesModel) Get(lat, lon float64) ([]byte, error) {
 }
 
 // Put stores (or replaces) the estimate for the location.
-func (m SolarEstimatesModel) Put(lat, lon float64, estimate []byte) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+func (m SolarEstimatesModel) Put(ctx context.Context, lat, lon float64, estimate []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	_, err := m.DB.ExecContext(ctx, `INSERT INTO solar_estimates (latitude, longitude, estimate)

@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/data"
-	"github.com/TarekDTM/EnergyOptimizer/internal/pvgis"
-	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/data"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/pvgis"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/validator"
 )
 
 // solarEstimateHandler returns the expected output of a 1 kWp system at
@@ -44,7 +44,7 @@ func (app *application) solarEstimateHandler(w http.ResponseWriter, r *http.Requ
 			app.failedValidationResponse(w, r, v.Errors)
 		case errors.Is(err, pvgis.ErrUnavailable):
 			app.logError(r, err)
-			app.errorResponse(w, r, http.StatusServiceUnavailable,
+			app.errorResponse(w, r, http.StatusServiceUnavailable, "solar_unavailable",
 				"the solar data service (PVGIS) is unavailable; please try again later")
 		default:
 			app.serverErrorResponse(w, r, err)
@@ -58,7 +58,7 @@ func (app *application) solarEstimateHandler(w http.ResponseWriter, r *http.Requ
 // with data.SolarLocationKey) as JSON, from the cache or PVGIS. Errors are
 // a *pvgis.LocationError, pvgis.ErrUnavailable or a database error.
 func (app *application) solarEstimate(ctx context.Context, lat, lon float64) ([]byte, error) {
-	cached, err := app.models.SolarEstimates.Get(lat, lon)
+	cached, err := app.models.SolarEstimates.Get(ctx, lat, lon)
 	switch {
 	case err == nil:
 		return cached, nil
@@ -81,7 +81,7 @@ func (app *application) solarEstimate(ctx context.Context, lat, lon float64) ([]
 		return nil, err
 	}
 	// A failed cache write only costs a repeat fetch next time.
-	if err := app.models.SolarEstimates.Put(lat, lon, encoded); err != nil {
+	if err := app.models.SolarEstimates.Put(ctx, lat, lon, encoded); err != nil {
 		app.logger.PrintError(err, map[string]string{"cache": "solar_estimates"})
 	}
 	return encoded, nil

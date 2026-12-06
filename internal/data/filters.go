@@ -4,7 +4,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/validator"
 )
 
 type Filters struct {

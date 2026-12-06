@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/pvgis"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/pvgis"
 )
 
 // The simulated site: central Cairo. Every scenario project is created here.

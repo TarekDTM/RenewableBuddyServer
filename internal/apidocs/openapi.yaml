@@ -144,7 +144,11 @@ paths:
     post:
       tags: [Tokens]
       summary: Sign in
-      description: Returns a bearer token valid for 24 hours.
+      description: >-
+        Returns a bearer token valid for 24 hours. Browsers send `"session": "cookie"` instead: the
+        token is then kept in the httpOnly `rb_session` cookie (SameSite=Strict) and the response
+        holds only its expiry. Requests that change data with the cookie must come from a trusted
+        origin (`TRUSTED_CORS_ORIGINS`).
       security: []
       requestBody:
         required: true
@@ -156,9 +160,10 @@ paths:
               properties:
                 email: { type: string, format: email, example: demo@renewablebuddy.test }
                 password: { type: string, format: password, example: Demo-solar-2026 }
+                session: { type: string, enum: [cookie], description: Keep the token in an httpOnly cookie }
       responses:
         "201":
-          description: Token created
+          description: Token created (with `session`, only `expiry` and `session` are returned)
           content:
             application/json:
               schema:
@@ -170,7 +175,7 @@ paths:
     delete:
       tags: [Tokens]
       summary: Sign out
-      description: Deletes the token used for this request.
+      description: Deletes the token used for this request (header or cookie) and clears the session cookie.
       responses:
         "200": { $ref: "#/components/responses/Message" }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -339,6 +344,65 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/TariffSchemeEnvelope" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /v1/tariff-quote:
+    post:
+      tags: [Tariff schemes]
+      summary: Price months with a tariff
+      description: >-
+        Prices monthly totals (`kwh`) and turns monthly bills back into kWh (`bills`) with the
+        API's pricing rules, so clients don't repeat them. Give exactly one tariff: a saved scheme
+        (`scheme_id`), unsaved rates (`scheme`, as the admin dashboard previews them) or a flat
+        rate per kWh (`flat_rate`). At most 50 values in each list.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                scheme_id: { type: integer, format: int64 }
+                scheme:
+                  type: object
+                  properties:
+                    currency: { type: string }
+                    stamp_per_kwh: { $ref: "#/components/schemas/Decimal" }
+                    zero_month_fee: { allOf: [{ $ref: "#/components/schemas/Decimal" }], nullable: true }
+                    tiers: { type: array, items: { $ref: "#/components/schemas/TariffTier" } }
+                    groups: { type: array, items: { $ref: "#/components/schemas/TariffGroup" } }
+                flat_rate: { $ref: "#/components/schemas/Decimal" }
+                kwh: { type: array, items: { $ref: "#/components/schemas/Decimal" }, example: ["0", "300"] }
+                bills: { type: array, items: { $ref: "#/components/schemas/Decimal" }, example: ["1000"] }
+      responses:
+        "200":
+          description: The bills and kWh
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      currency: { type: string }
+                      quotes:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            kwh: { $ref: "#/components/schemas/Decimal" }
+                            cost: { $ref: "#/components/schemas/Decimal" }
+                            group: { type: integer, nullable: true, description: Consumption group that priced the month }
+                            zero_fee: { type: boolean, description: The month cost the zero-consumption fee }
+                      bills:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            bill: { $ref: "#/components/schemas/Decimal" }
+                            kwh: { allOf: [{ $ref: "#/components/schemas/Decimal" }], nullable: true, description: null when no consumption costs that much }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
 
   /v1/tariff-schemes/{id}:
@@ -1027,6 +1091,11 @@ components:
       type: http
       scheme: bearer
       description: Token from `POST /v1/tokens/authentication`
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: rb_session
+      description: Browser session from `POST /v1/tokens/authentication` with `"session": "cookie"`
     deviceKey:
       type: apiKey
       in: header
@@ -1094,7 +1163,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     ValidationFailed:
-      description: Validation failed; `error` maps each field to a message
+      description: Validation failed; `error` maps each field to a message and `fields` to its code
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ValidationError" }
@@ -1103,14 +1172,37 @@ components:
     Error:
       type: object
       properties:
-        error: { type: string }
+        error: { type: string, description: English message }
+        code:
+          type: string
+          description: >-
+            Stable identifier for clients to word in their own language: server_error, not_found,
+            invalid_credentials, invalid_token, authentication_required, inactive_account,
+            method_not_allowed, bad_request, edit_conflict, rate_limited, not_permitted,
+            invalid_device_key, self_delete, tariff_in_use, solar_unavailable
+          example: invalid_credentials
     ValidationError:
       type: object
       properties:
         error:
           type: object
+          description: English message per field
           additionalProperties: { type: string }
-          example: { email: must be a valid email address }
+          example: { email: must be a valid email form }
+        code: { type: string, enum: [validation_failed] }
+        fields:
+          type: object
+          description: >-
+            Per field, the message's code and the figures in it, e.g. too_long with max and unit.
+            The codes are listed in internal/validator/codes.go; "invalid" means no code applies.
+          additionalProperties: { $ref: "#/components/schemas/FieldError" }
+          example: { title: { code: too_long, params: { max: 100, unit: characters } } }
+    FieldError:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string, example: too_long }
+        params: { type: object, additionalProperties: true }
     Decimal:
       type: string
       pattern: '^-?\d+(\.\d+)?$'

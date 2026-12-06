@@ -6,10 +6,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/data"
-	"github.com/TarekDTM/EnergyOptimizer/internal/health"
-	"github.com/TarekDTM/EnergyOptimizer/internal/pvgis"
-	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/data"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/health"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/pvgis"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/validator"
 )
 
 // maxHealthDays keeps the check inside the raw-data retention (30 days)
@@ -41,12 +41,12 @@ func (app *application) projectHealthHandler(w http.ResponseWriter, r *http.Requ
 	to := now
 	from := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, -(days - 1))
 
-	buckets, err := app.models.Telemetry.HealthBuckets(project.ID, from, to)
+	buckets, err := app.models.Telemetry.HealthBuckets(r.Context(), project.ID, from, to)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
 	}
-	devices, err := app.models.Devices.GetAllForProject(project.ID)
+	devices, err := app.models.Devices.GetAllForProject(r.Context(), project.ID)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return

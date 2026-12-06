@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/validator"
 	"github.com/lib/pq"
 	"github.com/shopspring/decimal"
 )
@@ -72,18 +72,69 @@ func (s *TariffScheme) HasRates() bool {
 // the energy charge, the group's monthly fee and the stamp on every kWh.
 // A month with no consumption costs ZeroMonthFee when the scheme has one.
 func (s *TariffScheme) Cost(kwh decimal.Decimal) decimal.Decimal {
+	return s.Quote(kwh).Cost
+}
+
+// MonthQuote is a month's bill and how it was worked out.
+type MonthQuote struct {
+	KWh  decimal.Decimal `json:"kwh"`
+	Cost decimal.Decimal `json:"cost"`
+	// Group is the consumption group that priced the month (grouped
+	// schemes only).
+	Group *int16 `json:"group"`
+	// ZeroFee is true when the month cost the zero-consumption fee.
+	ZeroFee bool `json:"zero_fee"`
+}
+
+// Quote prices a month's total consumption: see Cost.
+func (s *TariffScheme) Quote(kwh decimal.Decimal) MonthQuote {
+	q := MonthQuote{KWh: kwh}
 	if !kwh.IsPositive() && s.ZeroMonthFee != nil {
-		return *s.ZeroMonthFee
+		q.Cost, q.ZeroFee = *s.ZeroMonthFee, true
+		return q
 	}
 	stamp := decimal.Zero
 	if kwh.IsPositive() {
 		stamp = s.StampPerKWh.Mul(kwh)
 	}
 	if len(s.Groups) == 0 {
-		return TieredCost(s.Tiers, kwh).Add(stamp)
+		q.Cost = TieredCost(s.Tiers, kwh).Add(stamp)
+		return q
 	}
 	g := s.groupFor(kwh)
-	return TieredCost(g.Tiers, kwh).Add(g.MonthlyFee).Add(stamp)
+	no := g.GroupNo
+	q.Group = &no
+	q.Cost = TieredCost(g.Tiers, kwh).Add(g.MonthlyFee).Add(stamp)
+	return q
+}
+
+// KWhForBill is the month's consumption that costs bill, to 0.01 kWh, or
+// false when no consumption up to 10^8 kWh costs that much. Above 0 kWh the
+// cost never falls as use rises, so a binary search finds it; the
+// zero-consumption fee only prices exactly 0 kWh and is left out. A bill
+// below the cheapest month gives 0.
+func (s *TariffScheme) KWhForBill(bill decimal.Decimal) (decimal.Decimal, bool) {
+	if !bill.IsPositive() || !s.HasRates() {
+		return decimal.Zero, bill.IsZero()
+	}
+	low, high := decimal.Zero, decimal.NewFromInt(1000)
+	for s.Cost(high).LessThan(bill) {
+		high = high.Mul(decimal.NewFromInt(2))
+		if high.GreaterThan(maxKWhBound) {
+			return decimal.Zero, false
+		}
+	}
+	step := decimal.New(1, -3)
+	two := decimal.NewFromInt(2)
+	for high.Sub(low).GreaterThan(step) {
+		mid := low.Add(high).Div(two)
+		if s.Cost(mid).LessThan(bill) {
+			low = mid
+		} else {
+			high = mid
+		}
+	}
+	return high.Round(2), true
 }
 
 func (s *TariffScheme) groupFor(kwh decimal.Decimal) *TariffGroup {
@@ -193,8 +244,8 @@ func ValidateTariffTiers(v *validator.Validator, tiers []TariffTier) {
 
 // Insert creates the scheme and its tiers (s.Tiers, may be empty) in one
 // transaction.
-func (m TariffSchemesModel) Insert(s *TariffScheme) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func (m TariffSchemesModel) Insert(ctx context.Context, s *TariffScheme) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	tx, err := m.DB.BeginTx(ctx, nil)
@@ -260,7 +311,7 @@ func insertTiers(ctx context.Context, tx *sql.Tx, schemeID int64, tiers []Tariff
 	return nil
 }
 
-func (m TariffSchemesModel) Get(id int64) (*TariffScheme, error) {
+func (m TariffSchemesModel) Get(ctx context.Context, id int64) (*TariffScheme, error) {
 	if id < 1 {
 		return nil, ErrRecordNotFound
 	}
@@ -268,7 +319,7 @@ func (m TariffSchemesModel) Get(id int64) (*TariffScheme, error) {
 	FROM tariff_schemes
 	WHERE id = $1`
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	var s TariffScheme
@@ -303,12 +354,12 @@ func (m TariffSchemesModel) Get(id int64) (*TariffScheme, error) {
 }
 
 // GetAll returns every scheme, newest first, with its tiers.
-func (m TariffSchemesModel) GetAll() ([]*TariffScheme, error) {
+func (m TariffSchemesModel) GetAll(ctx context.Context) ([]*TariffScheme, error) {
 	query := `SELECT id, title, currency, effective_from, created_at, version, source, stamp_per_kwh, zero_month_fee
 	FROM tariff_schemes
 	ORDER BY effective_from DESC, id DESC`
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	rows, err := m.DB.QueryContext(ctx, query)
@@ -431,13 +482,13 @@ func (m TariffSchemesModel) tiersFor(ctx context.Context, schemeIDs []int64) (ma
 	return result, rows.Err()
 }
 
-func (m TariffSchemesModel) Update(s *TariffScheme) error {
+func (m TariffSchemesModel) Update(ctx context.Context, s *TariffScheme) error {
 	query := `UPDATE tariff_schemes
 	SET title = $1, currency = $2, effective_from = $3, source = $4, stamp_per_kwh = $5, zero_month_fee = $6, version = version + 1
 	WHERE id = $7 AND version = $8
 	RETURNING version`
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	err := m.DB.QueryRowContext(ctx, query, s.Title, s.Currency, s.EffectiveFrom, s.Source, s.StampPerKWh, s.ZeroMonthFee, s.ID, s.Version).Scan(&s.Version)
@@ -451,8 +502,8 @@ func (m TariffSchemesModel) Update(s *TariffScheme) error {
 }
 
 // ReplaceTiers swaps the whole tier set of a scheme in one transaction.
-func (m TariffSchemesModel) ReplaceTiers(schemeID int64, tiers []TariffTier) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func (m TariffSchemesModel) ReplaceTiers(ctx context.Context, schemeID int64, tiers []TariffTier) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	tx, err := m.DB.BeginTx(ctx, nil)
@@ -484,8 +535,8 @@ func (m TariffSchemesModel) ReplaceTiers(schemeID int64, tiers []TariffTier) err
 
 // ReplaceGroups swaps the whole group set of a scheme in one transaction.
 // An empty set turns the scheme back into a plain progressive one.
-func (m TariffSchemesModel) ReplaceGroups(schemeID int64, groups []TariffGroup) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func (m TariffSchemesModel) ReplaceGroups(ctx context.Context, schemeID int64, groups []TariffGroup) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	tx, err := m.DB.BeginTx(ctx, nil)
@@ -515,8 +566,8 @@ func (m TariffSchemesModel) ReplaceGroups(schemeID int64, groups []TariffGroup) 
 }
 
 // GetByTitle returns the scheme with this exact title.
-func (m TariffSchemesModel) GetByTitle(title string) (*TariffScheme, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+func (m TariffSchemesModel) GetByTitle(ctx context.Context, title string) (*TariffScheme, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var id int64
 	err := m.DB.QueryRowContext(ctx, `SELECT id FROM tariff_schemes WHERE title = $1 ORDER BY id LIMIT 1`, title).Scan(&id)
@@ -526,15 +577,15 @@ func (m TariffSchemesModel) GetByTitle(title string) (*TariffScheme, error) {
 		}
 		return nil, err
 	}
-	return m.Get(id)
+	return m.Get(ctx, id)
 }
 
 // Delete removes a scheme. It returns ErrInUse while a project uses it.
-func (m TariffSchemesModel) Delete(id int64) error {
+func (m TariffSchemesModel) Delete(ctx context.Context, id int64) error {
 	if id < 1 {
 		return ErrRecordNotFound
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	result, err := m.DB.ExecContext(ctx, `DELETE FROM tariff_schemes WHERE id = $1`, id)
@@ -555,8 +606,8 @@ func (m TariffSchemesModel) Delete(id int64) error {
 }
 
 // Exists reports whether a scheme with this id exists.
-func (m TariffSchemesModel) Exists(id int64) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+func (m TariffSchemesModel) Exists(ctx context.Context, id int64) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var exists bool
 	err := m.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tariff_schemes WHERE id = $1)`, id).Scan(&exists)

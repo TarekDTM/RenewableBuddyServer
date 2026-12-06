@@ -31,6 +31,17 @@ make run/api
 make test
 ```
 
+`make test` runs the unit tests. The handler tests in `cmd/api/handlers_test.go` drive the real
+router against a migrated database and are skipped unless `TEST_DB_DSN` is set; with the Docker
+stack running:
+
+```sh
+TEST_DB_DSN='postgres://renewablebuddy:renewablebuddy@localhost:5433/renewablebuddy?sslmode=disable' go test ./cmd/api
+```
+
+They cover sign-in by token and by cookie, the cookie's origin check, error codes, project
+ownership, tariff quotes and the admin permission. Each test makes its own users and deletes them.
+
 ### Make targets
 
 | Target | What it does |
@@ -51,15 +62,16 @@ make test
 
 | Path | Contents |
 | ---- | -------- |
-| `cmd/api/` | HTTP handlers (including `admin.go`), routes, middleware (auth, CORS, rate limit, security headers, metrics), client-IP handling and the server |
-| `cmd/simulator/` | The device simulator, its test scenarios and the demo account |
-| `internal/data/` | Database models: users, tokens, permissions, projects, tariffs (and the official tariff seed), devices, telemetry, savings, solar estimates, admin queries |
+| `cmd/api/` | HTTP handlers (including `admin.go`), routes, middleware (auth, CORS, rate limit, security headers, metrics), browser sessions (`session.go`), client-IP handling and the server |
+| `cmd/simulator/` | The device simulator, its test scenarios, the demo account and the six-month history (`history.go`) |
+| `internal/data/` | Database models: users, tokens, permissions, projects, tariffs (pricing, quotes and the official tariff seed), devices, telemetry, savings, solar estimates, admin queries. Every method takes the request's context, so a cancelled request stops its query |
 | `scripts/grant-admin.sql` | Used by `make admin` |
 | `internal/health/` | Panel-health analysis |
 | `internal/pvgis/` | PVGIS client |
 | `internal/apidocs/` | The OpenAPI spec and the Swagger UI page at `/docs` |
 | `internal/mailer/` | SMTP mailer and the email templates |
-| `internal/validator/`, `internal/jsonlogger/` | Input validation and structured logging |
+| `internal/validator/` | Input validation and the error codes behind each message (`codes.go`) |
+| `internal/jsonlogger/` | Structured logging |
 | `migrations/` | SQL migrations (golang-migrate) |
 | `docs/monitoring-board.md` | The monitoring-board contract |
 | `vendor/` | Vendored dependencies |
@@ -81,6 +93,7 @@ Every setting is a flag with an environment-variable default; a flag wins over t
 | `-frontend-url`          | `FRONTEND_URL`           | `http://localhost:3000` (links in emails) |
 | `-cors-trusted-origins`  | `TRUSTED_CORS_ORIGINS`   | none (space separated)      |
 | `-pvgis-url`             | `PVGIS_URL`              | `https://re.jrc.ec.europa.eu/api/v5_3` |
+| `-cookie-secure`         | `COOKIE_SECURE`          | on unless `APP_ENV` is `development`; `COOKIE_SECURE=false` turns it off (HTTPS-only session cookie) |
 | `-limiter-rps`, `-limiter-burst`, `-limiter-enabled` | | `10`, `40`, `true` (per client IP; a project page makes about 10 requests at once) |
 | `-trusted-proxies`       | `TRUSTED_PROXIES`        | none (IPs or CIDR ranges, space or comma separated) |
 | `-db-max-open-conns`, `-db-max-idle-conns`, `-db-max-idle-time` | | `25`, `25`, `15m` |
@@ -106,9 +119,38 @@ can sign in with **Authorize** and try every endpoint there. The OpenAPI 3 spec 
 CDN (unpkg), so the page needs internet access. `TestOpenAPICoversRoutes` fails if a route in
 `routes.go` has no entry in the spec, so add a new endpoint to both.
 
-Errors look like `{"error": "message"}`, or `{"error": {"field": "message"}}` for validation
-failures (422). Decimal values (money, rates) are JSON strings so no precision is lost.
-Authenticated routes take `Authorization: Bearer <token>`.
+**Errors** carry an English message and a stable code:
+
+```json
+{"error": "invalid authentication credentials", "code": "invalid_credentials"}
+```
+
+Validation failures (422) map each field to its message under `error`, and to its code and the
+figures in the message under `fields`, so clients can word them in their own language (the web
+app does this in Arabic):
+
+```json
+{"error": {"title": "must not be more than 100 characters long"}, "code": "validation_failed",
+ "fields": {"title": {"code": "too_long", "params": {"max": 100, "unit": "characters"}}}}
+```
+
+The codes are listed in `internal/validator/codes.go`. `TestEveryMessageHasACode` reads every
+`Check`/`AddError` message in the code and fails if one has no code, so add a rule there with a new
+message. Decimal values (money, rates) are JSON strings so no precision is lost.
+
+**Signing in.** Authenticated routes take `Authorization: Bearer <token>`, or the browser session
+cookie:
+- Browsers (the web app and the admin dashboard) sign in with `"session": "cookie"`. The API then
+  keeps the token in the httpOnly `rb_session` cookie, which page scripts can't read, and returns
+  only its expiry. The cookie is `SameSite=Strict`, so the web app and the API must be on the same
+  site (`localhost:3000` and `localhost:4000` are; so are `app.example.com` and `api.example.com`),
+  and `Secure` outside development.
+- Requests that change data with the cookie must come from an origin in `TRUSTED_CORS_ORIGINS`;
+  others get 403.
+- A cookie the API doesn't know (expired, signed out elsewhere) is cleared and treated as signed
+  out, so it never blocks signing in. Signing out deletes the token and clears the cookie.
+- The web app and the dashboard share the cookie: signing in or out of one does the same in the
+  other in the same browser.
 
 ### Accounts
 
@@ -118,8 +160,8 @@ Authenticated routes take `Authorization: Bearer <token>`.
 | PUT | `/v1/users/activated` | `{"token"}` activates the account |
 | GET | `/v1/users/me` | The signed-in user, activated or not |
 | PUT | `/v1/users/password` | `{"token","password"}` from a reset email; signs out every session |
-| POST | `/v1/tokens/authentication` | `{"email","password"}` → 24-hour token |
-| DELETE | `/v1/tokens/authentication` | Sign out (deletes the token used) |
+| POST | `/v1/tokens/authentication` | `{"email","password"}` → 24-hour token; with `"session": "cookie"` the token goes in the session cookie instead |
+| DELETE | `/v1/tokens/authentication` | Sign out (deletes the token used, clears the cookie) |
 | POST | `/v1/tokens/activation` | `{"email"}` re-sends the activation email |
 | POST | `/v1/tokens/password-reset` | `{"email"}` emails a reset link (45 minutes) |
 
@@ -146,6 +188,7 @@ the update fail with 409 if someone else changed the project first.
 | POST, PATCH, DELETE | `/v1/tariff-schemes[/:id]` | `tariffs:write` |
 | PUT | `/v1/tariff-schemes/:id/tiers` | `tariffs:write` |
 | PUT | `/v1/tariff-schemes/:id/groups` | `tariffs:write`; `{"groups": []}` removes the groups |
+| POST | `/v1/tariff-quote` | activated users: price months and turn bills back into kWh (below) |
 
 A scheme prices a month in one of two ways:
 - **Progressive tiers** (`tiers`): each band of the month's use is charged at its own rate. Tier 1
@@ -365,6 +408,33 @@ Locations are rounded to 0.01° (about 1 km). Each one is fetched from PVGIS onc
 `solar_estimates` for a year. A location PVGIS refuses, such as one at sea, returns 422 with its
 reason. If PVGIS can't be reached the endpoint returns 503, and the web app falls back to a rule of
 thumb and says so.
+
+**Quotes.** `POST /v1/tariff-quote` prices months with the API's rules, so clients don't repeat
+them: give one tariff (`scheme_id`, unsaved rates as `scheme`, or `flat_rate`), and `kwh` (monthly
+totals to price) and/or `bills` (monthly bills to turn into kWh), at most 50 of each. Each quote
+says which group priced the month and whether the zero-consumption fee applied. The web app uses
+it for the kWh behind a project's bill; the admin dashboard for its bill previews.
+
+### Six months of history (home and farm)
+
+```sh
+go run ./cmd/simulator -history            # -months 6 by default
+```
+
+This fills `history@renewablebuddy.test` / `History-solar-2026` with two hypothetical sites and
+six full months of readings every 15 minutes, plus the current month so far, then prints each
+site's monthly savings:
+- **Family home, New Cairo:** 5 kWp, a 10 kWh battery, the official residential tariff, a
+  household load with summer air conditioning (heavy June–September, gone by November) and a
+  winter water heater.
+- **Olive farm, Minya:** 12 kWp, no battery, the official irrigation tariff, a 5.5 kW borehole
+  pump that runs from 07:00 on watering days, more days and longer runs in summer.
+
+Solar output follows each site's PVGIS typical month; the weather is drawn per day from each
+month's share of cloudy days in the Nile valley. The API only accepts readings up to 7 days old,
+so this mode writes them straight into the development database (`-db`) and builds the hourly
+aggregate at once. The raw rows then age out after 30 days like real ones; the charts and savings
+read the aggregate, which keeps them. Re-running it replaces the account's projects.
 
 ### Demo account
 

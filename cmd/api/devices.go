@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/data"
-	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/data"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/validator"
 )
 
 func (app *application) listDevicesHandler(w http.ResponseWriter, r *http.Request) {
@@ -15,7 +15,7 @@ func (app *application) listDevicesHandler(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	devices, err := app.models.Devices.GetAllForProject(project.ID)
+	devices, err := app.models.Devices.GetAllForProject(r.Context(), project.ID)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
@@ -59,7 +59,7 @@ func (app *application) createDeviceHandler(w http.ResponseWriter, r *http.Reque
 		app.serverErrorResponse(w, r, err)
 		return
 	}
-	err = app.models.Devices.Insert(device, keyHash)
+	err = app.models.Devices.Insert(r.Context(), device, keyHash)
 	if err != nil {
 		switch {
 		case errors.Is(err, data.ErrDuplicateDeviceUID):
@@ -85,7 +85,7 @@ func (app *application) loadDevice(w http.ResponseWriter, r *http.Request, proje
 		app.notFoundResponse(w, r)
 		return nil, false
 	}
-	device, err := app.models.Devices.Get(id, projectID)
+	device, err := app.models.Devices.Get(r.Context(), id, projectID)
 	if err != nil {
 		switch {
 		case errors.Is(err, data.ErrRecordNotFound):
@@ -128,7 +128,7 @@ func (app *application) updateDeviceHandler(w http.ResponseWriter, r *http.Reque
 		app.failedValidationResponse(w, r, v.Errors)
 		return
 	}
-	err := app.models.Devices.Update(device)
+	err := app.models.Devices.Update(r.Context(), device)
 	if err != nil {
 		switch {
 		case errors.Is(err, data.ErrRecordNotFound):
@@ -160,7 +160,7 @@ func (app *application) rotateDeviceKeyHandler(w http.ResponseWriter, r *http.Re
 		app.serverErrorResponse(w, r, err)
 		return
 	}
-	err = app.models.Devices.RotateKey(device.ID, project.ID, keyHash)
+	err = app.models.Devices.RotateKey(r.Context(), device.ID, project.ID, keyHash)
 	if err != nil {
 		switch {
 		case errors.Is(err, data.ErrRecordNotFound):
@@ -186,7 +186,7 @@ func (app *application) deleteDeviceHandler(w http.ResponseWriter, r *http.Reque
 		app.notFoundResponse(w, r)
 		return
 	}
-	err = app.models.Devices.Delete(id, project.ID)
+	err = app.models.Devices.Delete(r.Context(), id, project.ID)
 	if err != nil {
 		switch {
 		case errors.Is(err, data.ErrRecordNotFound):

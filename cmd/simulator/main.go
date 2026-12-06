@@ -30,7 +30,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/pvgis"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/pvgis"
 )
 
 const devDSN = "postgres://renewablebuddy:renewablebuddy@localhost:5433/renewablebuddy?sslmode=disable"
@@ -60,6 +60,8 @@ func main() {
 	liveEvery := flag.Duration("live-every", 2*time.Second, "live-stream scenario: time between readings")
 
 	demo := flag.Bool("demo", false, "fill the demo account with example projects and history, then stream one device live")
+	history := flag.Bool("history", false, "fill the history account with months of hypothetical history for a family home and a farm (writes to the dev database)")
+	historyMonths := flag.Int("months", 6, "history mode: full months of history before the current month (which is included so far)")
 	demoLive := flag.Bool("demo-live", true, "demo mode: keep streaming the first project's inverter afterwards (Ctrl-C to stop)")
 	key := flag.String("key", "", "device mode: stream readings to the device with this key")
 	backfill := flag.Duration("backfill", 0, "device mode: first upload this much history (at most 7 days)")
@@ -91,6 +93,22 @@ func main() {
 	}
 
 	c := newClient(*api)
+	if *history {
+		e, p := *email, *password
+		if e == "sim@renewablebuddy.test" {
+			e, p = historyEmail, historyPassword
+		}
+		var db *devDB
+		if *dsn != "" && *dsn != "none" {
+			if db, err = openDevDB(*dsn); err != nil {
+				fail("dev database unreachable: %v", err)
+			}
+		}
+		if err := historyMode(c, db, tz, *seed, *web, *mailpit, e, p, *historyMonths); err != nil {
+			fail("%v", err)
+		}
+		return
+	}
 	if *demo {
 		e, p := *email, *password
 		if e == "sim@renewablebuddy.test" {

@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/data"
-	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/data"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/validator"
 	"github.com/shopspring/decimal"
 )
 
@@ -18,7 +18,7 @@ func (app *application) ingestTelemetryHandler(w http.ResponseWriter, r *http.Re
 		app.invalidDeviceKeyResponse(w, r)
 		return
 	}
-	device, err := app.models.Devices.GetActiveByKey(key)
+	device, err := app.models.Devices.GetActiveByKey(r.Context(), key)
 	if err != nil {
 		switch {
 		case errors.Is(err, data.ErrRecordNotFound):
@@ -43,12 +43,12 @@ func (app *application) ingestTelemetryHandler(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	stored, err := app.models.Telemetry.Insert(device.ID, input.Readings)
+	stored, err := app.models.Telemetry.Insert(r.Context(), device.ID, input.Readings)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
 	}
-	if err := app.models.Devices.TouchLastSeen(device.ID); err != nil {
+	if err := app.models.Devices.TouchLastSeen(r.Context(), device.ID); err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
 	}
@@ -115,7 +115,7 @@ func (app *application) projectTelemetryHandler(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	points, err := app.models.Telemetry.Series(project.ID, view, from, to)
+	points, err := app.models.Telemetry.Series(r.Context(), project.ID, view, from, to)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
@@ -136,7 +136,7 @@ func (app *application) latestTelemetryHandler(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	readings, err := app.models.Telemetry.Latest(project.ID)
+	readings, err := app.models.Telemetry.Latest(r.Context(), project.ID)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
@@ -210,7 +210,7 @@ func (app *application) projectSavingsHandler(w http.ResponseWriter, r *http.Req
 	tariff := envelope{}
 	var warning string
 	if project.TariffSchemeID != nil {
-		scheme, err := app.models.TariffSchemes.Get(*project.TariffSchemeID)
+		scheme, err := app.models.TariffSchemes.Get(r.Context(), *project.TariffSchemeID)
 		if err != nil {
 			app.serverErrorResponse(w, r, err)
 			return
@@ -231,7 +231,7 @@ func (app *application) projectSavingsHandler(w http.ResponseWriter, r *http.Req
 		price = func(kwh decimal.Decimal) decimal.Decimal { return data.FlatCost(rate, kwh) }
 	}
 
-	energy, err := app.models.Telemetry.MonthlyEnergy(project.ID, fromMonth, end, loc)
+	energy, err := app.models.Telemetry.MonthlyEnergy(r.Context(), project.ID, fromMonth, end, loc)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return

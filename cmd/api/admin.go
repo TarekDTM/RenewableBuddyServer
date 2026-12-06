@@ -7,8 +7,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/data"
-	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/data"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/validator"
 )
 
 // The admin API backs the admin dashboard. Every route needs the
@@ -21,7 +21,7 @@ const adminPermission = "admin:access"
 var adminPermissionSet = []string{adminPermission, "tariffs:write", "edocs:read", "edocs:write", "metrics:read"}
 
 func (app *application) adminStatsHandler(w http.ResponseWriter, r *http.Request) {
-	stats, err := app.models.Admin.Stats()
+	stats, err := app.models.Admin.Stats(r.Context())
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
@@ -44,7 +44,7 @@ func (app *application) adminListUsersHandler(w http.ResponseWriter, r *http.Req
 		app.failedValidationResponse(w, r, v.Errors)
 		return
 	}
-	users, meta, err := app.models.Admin.ListUsers(strings.TrimSpace(qs.Get("search")), filters)
+	users, meta, err := app.models.Admin.ListUsers(r.Context(), strings.TrimSpace(qs.Get("search")), filters)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
@@ -60,7 +60,7 @@ func (app *application) adminUserOr404(w http.ResponseWriter, r *http.Request) (
 		app.notFoundResponse(w, r)
 		return nil, false
 	}
-	u, err := app.models.Admin.GetUser(id)
+	u, err := app.models.Admin.GetUser(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, data.ErrRecordNotFound) {
 			app.notFoundResponse(w, r)
@@ -116,7 +116,7 @@ func (app *application) adminUpdateUserHandler(w http.ResponseWriter, r *http.Re
 		app.failedValidationResponse(w, r, v.Errors)
 		return
 	}
-	if err := app.models.Admin.UpdateUser(u); err != nil {
+	if err := app.models.Admin.UpdateUser(r.Context(), u); err != nil {
 		if errors.Is(err, data.ErrEditConflict) {
 			app.errEditConflictResponse(w, r)
 		} else {
@@ -136,10 +136,10 @@ func (app *application) adminDeleteUserHandler(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if id == app.contextGetUser(r).ID {
-		app.conflictResponse(w, r, "you can't delete your own account here")
+		app.conflictResponse(w, r, "self_delete", "you can't delete your own account here")
 		return
 	}
-	if err := app.models.Admin.DeleteUser(id); err != nil {
+	if err := app.models.Admin.DeleteUser(r.Context(), id); err != nil {
 		if errors.Is(err, data.ErrRecordNotFound) {
 			app.notFoundResponse(w, r)
 		} else {
@@ -174,7 +174,7 @@ func (app *application) adminSetPermissionsHandler(w http.ResponseWriter, r *htt
 		app.failedValidationResponse(w, r, v.Errors)
 		return
 	}
-	if err := app.models.Admin.SetPermissions(u.ID, input.Permissions); err != nil {
+	if err := app.models.Admin.SetPermissions(r.Context(), u.ID, input.Permissions); err != nil {
 		if errors.Is(err, data.ErrUnknownPermission) {
 			app.failedValidationResponse(w, r, map[string]string{"permissions": "contains an unknown permission code"})
 		} else {
@@ -182,7 +182,7 @@ func (app *application) adminSetPermissionsHandler(w http.ResponseWriter, r *htt
 		}
 		return
 	}
-	u, err := app.models.Admin.GetUser(u.ID)
+	u, err := app.models.Admin.GetUser(r.Context(), u.ID)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
@@ -193,7 +193,7 @@ func (app *application) adminSetPermissionsHandler(w http.ResponseWriter, r *htt
 }
 
 func (app *application) adminListPermissionsHandler(w http.ResponseWriter, r *http.Request) {
-	codes, err := app.models.Admin.AllPermissions()
+	codes, err := app.models.Admin.AllPermissions(r.Context())
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
@@ -217,7 +217,7 @@ func (app *application) adminListProjectsHandler(w http.ResponseWriter, r *http.
 		app.failedValidationResponse(w, r, v.Errors)
 		return
 	}
-	projects, meta, err := app.models.Admin.ListProjects(strings.TrimSpace(qs.Get("search")), int64(ownerID), filters)
+	projects, meta, err := app.models.Admin.ListProjects(r.Context(), strings.TrimSpace(qs.Get("search")), int64(ownerID), filters)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
@@ -233,7 +233,7 @@ func (app *application) adminDeleteProjectHandler(w http.ResponseWriter, r *http
 		app.notFoundResponse(w, r)
 		return
 	}
-	if err := app.models.Admin.DeleteProject(id); err != nil {
+	if err := app.models.Admin.DeleteProject(r.Context(), id); err != nil {
 		if errors.Is(err, data.ErrRecordNotFound) {
 			app.notFoundResponse(w, r)
 		} else {
@@ -262,11 +262,11 @@ func (app *application) adminSeedTariffsHandler(w http.ResponseWriter, r *http.R
 
 	result := map[string][]string{"created": {}, "updated": {}, "skipped": {}}
 	for _, official := range data.OfficialTariffs() {
-		existing, err := app.models.TariffSchemes.GetByTitle(official.Title)
+		existing, err := app.models.TariffSchemes.GetByTitle(r.Context(), official.Title)
 		switch {
 		case errors.Is(err, data.ErrRecordNotFound):
 			s := official
-			if err := app.models.TariffSchemes.Insert(&s); err != nil {
+			if err := app.models.TariffSchemes.Insert(r.Context(), &s); err != nil {
 				app.serverErrorResponse(w, r, err)
 				return
 			}
@@ -280,11 +280,11 @@ func (app *application) adminSeedTariffsHandler(w http.ResponseWriter, r *http.R
 			existing.Currency = official.Currency
 			existing.StampPerKWh = official.StampPerKWh
 			existing.ZeroMonthFee = official.ZeroMonthFee
-			if err := app.models.TariffSchemes.Update(existing); err != nil {
+			if err := app.models.TariffSchemes.Update(r.Context(), existing); err != nil {
 				app.serverErrorResponse(w, r, err)
 				return
 			}
-			if err := app.models.TariffSchemes.ReplaceGroups(existing.ID, official.Groups); err != nil {
+			if err := app.models.TariffSchemes.ReplaceGroups(r.Context(), existing.ID, official.Groups); err != nil {
 				app.serverErrorResponse(w, r, err)
 				return
 			}

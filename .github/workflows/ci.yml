@@ -49,8 +49,14 @@ jobs:
             sleep 2
           done
           docker compose logs; exit 1
+      - name: Handler tests against the database
+        run: go test -race -run 'Test(Bearer|Cookie|Stale|Validation|Projects|TariffQuote|Admin)' ./cmd/api
+        env:
+          TEST_DB_DSN: postgres://renewablebuddy:renewablebuddy@localhost:5433/renewablebuddy?sslmode=disable
       - name: Run every simulator scenario
         run: go run ./cmd/simulator -scenario all
+      - name: Six months of history for a home and a farm
+        run: go run ./cmd/simulator -history
       - name: Migrations roll back and forward
         run: |
           docker compose run --rm migrate -path=/migrations -database="postgres://renewablebuddy:renewablebuddy@db:5432/renewablebuddy?sslmode=disable" down -all

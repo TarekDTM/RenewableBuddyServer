@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/validator"
 )
 
 // ErrDuplicateDeviceUID is returned when another device already uses the UID.
@@ -61,12 +61,12 @@ func scanDevice(row interface{ Scan(...any) error }, d *Device) error {
 	return row.Scan(&d.ID, &d.ProjectID, &d.DeviceUID, &d.Name, &d.IsActive, &d.LastSeenAt, &d.CreatedAt)
 }
 
-func (m DevicesModel) Insert(d *Device, keyHash string) error {
+func (m DevicesModel) Insert(ctx context.Context, d *Device, keyHash string) error {
 	query := `INSERT INTO devices (project_id, device_uid, name, api_key_hash)
 	VALUES ($1, $2, $3, $4)
 	RETURNING id, is_active, created_at`
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	err := m.DB.QueryRowContext(ctx, query, d.ProjectID, d.DeviceUID, d.Name, keyHash).
@@ -78,13 +78,13 @@ func (m DevicesModel) Insert(d *Device, keyHash string) error {
 }
 
 // GetAllForProject lists the devices of one project, oldest first.
-func (m DevicesModel) GetAllForProject(projectID int64) ([]*Device, error) {
+func (m DevicesModel) GetAllForProject(ctx context.Context, projectID int64) ([]*Device, error) {
 	query := `SELECT ` + deviceColumns + `
 	FROM devices d
 	WHERE d.project_id = $1
 	ORDER BY d.id`
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	rows, err := m.DB.QueryContext(ctx, query, projectID)
@@ -105,7 +105,7 @@ func (m DevicesModel) GetAllForProject(projectID int64) ([]*Device, error) {
 }
 
 // Get returns a device of the given project.
-func (m DevicesModel) Get(id, projectID int64) (*Device, error) {
+func (m DevicesModel) Get(ctx context.Context, id, projectID int64) (*Device, error) {
 	if id < 1 {
 		return nil, ErrRecordNotFound
 	}
@@ -113,7 +113,7 @@ func (m DevicesModel) Get(id, projectID int64) (*Device, error) {
 	FROM devices d
 	WHERE d.id = $1 AND d.project_id = $2`
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	var d Device
@@ -127,12 +127,12 @@ func (m DevicesModel) Get(id, projectID int64) (*Device, error) {
 }
 
 // GetActiveByKey finds the active device that owns this API key.
-func (m DevicesModel) GetActiveByKey(plaintextKey string) (*Device, error) {
+func (m DevicesModel) GetActiveByKey(ctx context.Context, plaintextKey string) (*Device, error) {
 	query := `SELECT ` + deviceColumns + `
 	FROM devices d
 	WHERE d.api_key_hash = $1 AND d.is_active`
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	var d Device
@@ -145,11 +145,11 @@ func (m DevicesModel) GetActiveByKey(plaintextKey string) (*Device, error) {
 	return &d, nil
 }
 
-func (m DevicesModel) Update(d *Device) error {
+func (m DevicesModel) Update(ctx context.Context, d *Device) error {
 	query := `UPDATE devices SET name = $1, is_active = $2
 	WHERE id = $3 AND project_id = $4`
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	result, err := m.DB.ExecContext(ctx, query, d.Name, d.IsActive, d.ID, d.ProjectID)
@@ -167,8 +167,8 @@ func (m DevicesModel) Update(d *Device) error {
 }
 
 // RotateKey replaces the device's API key; the old key stops working.
-func (m DevicesModel) RotateKey(id, projectID int64, keyHash string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+func (m DevicesModel) RotateKey(ctx context.Context, id, projectID int64, keyHash string) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	result, err := m.DB.ExecContext(ctx,
@@ -186,8 +186,8 @@ func (m DevicesModel) RotateKey(id, projectID int64, keyHash string) error {
 	return nil
 }
 
-func (m DevicesModel) Delete(id, projectID int64) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+func (m DevicesModel) Delete(ctx context.Context, id, projectID int64) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	result, err := m.DB.ExecContext(ctx, `DELETE FROM devices WHERE id = $1 AND project_id = $2`, id, projectID)
@@ -206,8 +206,8 @@ func (m DevicesModel) Delete(id, projectID int64) error {
 
 // TouchLastSeen records that the device reported in. It writes at most
 // once a minute per device to keep write load low.
-func (m DevicesModel) TouchLastSeen(id int64) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+func (m DevicesModel) TouchLastSeen(ctx context.Context, id int64) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	_, err := m.DB.ExecContext(ctx, `UPDATE devices SET last_seen_at = now()
 	WHERE id = $1 AND (last_seen_at IS NULL OR last_seen_at < now() - INTERVAL '1 minute')`, id)

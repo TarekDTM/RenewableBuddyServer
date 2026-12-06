@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/health"
-	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/health"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/validator"
 	"github.com/lib/pq"
 )
 
@@ -158,7 +158,7 @@ type TelemetryModel struct {
 
 // Insert stores readings for one device. Readings whose timestamp the
 // device already sent are skipped; it returns how many rows were stored.
-func (m TelemetryModel) Insert(deviceID int64, readings []Reading) (int64, error) {
+func (m TelemetryModel) Insert(ctx context.Context, deviceID int64, readings []Reading) (int64, error) {
 	const cols = 9
 	var sb strings.Builder
 	sb.WriteString(`INSERT INTO telemetry_logs (device_id, recorded_at, pv_power_watts, battery_soc_pct,
@@ -191,7 +191,7 @@ func (m TelemetryModel) Insert(deviceID int64, readings []Reading) (int64, error
 	}
 	sb.WriteString(" ON CONFLICT (device_id, recorded_at) DO NOTHING")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
 	tx, err := m.DB.BeginTx(ctx, nil)
@@ -226,7 +226,7 @@ func (m TelemetryModel) Insert(deviceID int64, readings []Reading) (int64, error
 
 // Series returns a project's chart buckets in [from, to). view must be
 // "telemetry_5min" or "telemetry_hourly"; callers never pass user input.
-func (m TelemetryModel) Series(projectID int64, view string, from, to time.Time) ([]TelemetryPoint, error) {
+func (m TelemetryModel) Series(ctx context.Context, projectID int64, view string, from, to time.Time) ([]TelemetryPoint, error) {
 	if view != "telemetry_5min" && view != "telemetry_hourly" {
 		return nil, fmt.Errorf("unknown telemetry view %q", view)
 	}
@@ -239,7 +239,7 @@ func (m TelemetryModel) Series(projectID int64, view string, from, to time.Time)
 	GROUP BY t.bucket
 	ORDER BY t.bucket`
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	rows, err := m.DB.QueryContext(ctx, query, projectID, from, to)
@@ -262,7 +262,7 @@ func (m TelemetryModel) Series(projectID int64, view string, from, to time.Time)
 
 // Latest returns the newest raw reading of each device in the project that
 // reported within the raw-data retention window.
-func (m TelemetryModel) Latest(projectID int64) ([]LatestReading, error) {
+func (m TelemetryModel) Latest(ctx context.Context, projectID int64) ([]LatestReading, error) {
 	query := `SELECT d.id, d.name, l.recorded_at, l.pv_power_watts, l.battery_soc_pct,
 		l.battery_voltage_v, l.load_power_watts, l.grid_power_watts, l.panel_temp_c, l.irradiance_wm2
 	FROM devices d
@@ -275,7 +275,7 @@ func (m TelemetryModel) Latest(projectID int64) ([]LatestReading, error) {
 	WHERE d.project_id = $1
 	ORDER BY d.id`
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	rows, err := m.DB.QueryContext(ctx, query, projectID)
@@ -326,7 +326,7 @@ func (m TelemetryModel) Latest(projectID int64) ([]LatestReading, error) {
 // [from, to), from the hourly aggregate. Each hour's energy is its average
 // power x 1 hour, so an hour with only partial readings is extrapolated
 // from the readings it has. Grid import and export are split per hour.
-func (m TelemetryModel) MonthlyEnergy(projectID int64, from, to time.Time, loc *time.Location) ([]MonthlyEnergy, error) {
+func (m TelemetryModel) MonthlyEnergy(ctx context.Context, projectID int64, from, to time.Time, loc *time.Location) ([]MonthlyEnergy, error) {
 	query := `WITH hours AS (
 		SELECT t.bucket,
 			sum(t.avg_pv_watts)   AS pv,
@@ -348,7 +348,7 @@ func (m TelemetryModel) MonthlyEnergy(projectID int64, from, to time.Time, loc *
 	GROUP BY month
 	ORDER BY month`
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	rows, err := m.DB.QueryContext(ctx, query, projectID, from, to, loc.String())
@@ -380,8 +380,8 @@ const HealthBucketLength = 5 * time.Minute
 // devices, sunlight and panel temperature averaged, and each string's
 // voltage and current. It reads the raw tables, so from must be within
 // the 30-day raw retention.
-func (m TelemetryModel) HealthBuckets(projectID int64, from, to time.Time) ([]health.Bucket, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (m TelemetryModel) HealthBuckets(ctx context.Context, projectID int64, from, to time.Time) ([]health.Bucket, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
 	rows, err := m.DB.QueryContext(ctx, `WITH per_device AS (

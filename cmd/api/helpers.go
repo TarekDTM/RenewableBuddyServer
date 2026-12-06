@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/validator"
 
 	"github.com/julienschmidt/httprouter"
 )

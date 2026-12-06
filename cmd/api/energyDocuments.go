@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/data"
-	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/data"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/validator"
 )
 
 func (app *application) createEnergyDocumentHandler(w http.ResponseWriter, r *http.Request) {
@@ -34,7 +34,7 @@ func (app *application) createEnergyDocumentHandler(w http.ResponseWriter, r *ht
 		app.failedValidationResponse(w, r, v.Errors)
 		return
 	}
-	err = app.models.Edocs.Insert(eDoc)
+	err = app.models.Edocs.Insert(r.Context(), eDoc)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
@@ -53,7 +53,7 @@ func (app *application) showEnergyDocumentHandler(w http.ResponseWriter, r *http
 		app.notFoundResponse(w, r)
 		return
 	}
-	edoc, err := app.models.Edocs.Get(id)
+	edoc, err := app.models.Edocs.Get(r.Context(), id)
 
 	if err != nil {
 		switch {
@@ -91,7 +91,7 @@ func (app *application) listEnergyDocuments(w http.ResponseWriter, r *http.Reque
 		app.failedValidationResponse(w, r, v.Errors)
 		return
 	}
-	edocs, metaData, err := app.models.Edocs.GetAll(input.Title, input.Filters)
+	edocs, metaData, err := app.models.Edocs.GetAll(r.Context(), input.Title, input.Filters)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
@@ -108,7 +108,7 @@ func (app *application) updateEnergyDocument(w http.ResponseWriter, r *http.Requ
 		app.notFoundResponse(w, r)
 		return
 	}
-	edoc, err := app.models.Edocs.Get(id)
+	edoc, err := app.models.Edocs.Get(r.Context(), id)
 
 	if err != nil {
 		switch {
@@ -149,7 +149,7 @@ func (app *application) updateEnergyDocument(w http.ResponseWriter, r *http.Requ
 		app.failedValidationResponse(w, r, v.Errors)
 		return
 	}
-	err = app.models.Edocs.Update(edoc)
+	err = app.models.Edocs.Update(r.Context(), edoc)
 	if err != nil {
 		switch {
 		case errors.Is(err, data.ErrEditConflict):
@@ -173,7 +173,7 @@ func (app *application) deleteEnergyDocument(w http.ResponseWriter, r *http.Requ
 		app.notFoundResponse(w, r)
 		return
 	}
-	err = app.models.Edocs.Delete(id)
+	err = app.models.Edocs.Delete(r.Context(), id)
 
 	if err != nil {
 		switch {

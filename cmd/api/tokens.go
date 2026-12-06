@@ -6,14 +6,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/data"
-	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/data"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/validator"
 )
 
 func (app *application) createAuthenticationTokenHandler(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Email             string `json:"email"`
 		PasswordPlainText string `json:"password"`
+		// Session "cookie" keeps the token in an httpOnly cookie (browsers);
+		// otherwise it is returned for an Authorization header.
+		Session string `json:"session"`
 	}
 	err := app.readJSON(w, r, &input)
 	if err != nil {
@@ -23,12 +26,13 @@ func (app *application) createAuthenticationTokenHandler(w http.ResponseWriter, 
 	v := validator.New()
 	data.ValidateEmail(v, input.Email)
 	data.ValidatePasswordPlaintext(v, input.PasswordPlainText)
+	v.Check(input.Session == "" || input.Session == "cookie", "session", "must be one of: cookie")
 	if !v.Valid() {
 		app.failedValidationResponse(w, r, v.Errors)
 		return
 	}
 
-	user, err := app.models.Users.GetByEmail(input.Email)
+	user, err := app.models.Users.GetByEmail(r.Context(), input.Email)
 	if err != nil {
 		switch {
 		case errors.Is(err, data.ErrRecordNotFound):
@@ -48,12 +52,20 @@ func (app *application) createAuthenticationTokenHandler(w http.ResponseWriter, 
 		return
 	}
 
-	token, err := app.models.Tokens.New(user.ID, 24*time.Hour, data.ScopeAuthentication)
+	token, err := app.models.Tokens.New(r.Context(), user.ID, 24*time.Hour, data.ScopeAuthentication)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
 	}
 
+	if input.Session == "cookie" {
+		app.setSessionCookie(w, token.Plaintext, token.Expiry)
+		err = app.writeJSON(w, http.StatusCreated, envelope{"data": envelope{"expiry": token.Expiry, "session": "cookie"}}, nil)
+		if err != nil {
+			app.serverErrorResponse(w, r, err)
+		}
+		return
+	}
 	err = app.writeJSON(w, http.StatusCreated, envelope{"data": token}, nil)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
@@ -61,14 +73,19 @@ func (app *application) createAuthenticationTokenHandler(w http.ResponseWriter, 
 }
 
 // deleteAuthenticationTokenHandler signs out: it deletes the token the
-// request was made with.
+// request was made with, from the Authorization header or the session
+// cookie, and clears the cookie.
 func (app *application) deleteAuthenticationTokenHandler(w http.ResponseWriter, r *http.Request) {
-	// requireAuthenticatedUser has already checked this header.
+	// requireAuthenticatedUser has already checked the header or cookie.
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if err := app.models.Tokens.DeleteByPlaintext(data.ScopeAuthentication, token); err != nil {
+	if token == "" {
+		token = sessionToken(r)
+	}
+	if err := app.models.Tokens.DeleteByPlaintext(r.Context(), data.ScopeAuthentication, token); err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
 	}
+	app.clearSessionCookie(w)
 	err := app.writeJSON(w, http.StatusOK, envelope{"message": "signed out"}, nil)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
@@ -92,7 +109,7 @@ func (app *application) createActivationTokenHandler(w http.ResponseWriter, r *h
 		return
 	}
 
-	user, err := app.models.Users.GetByEmail(input.Email)
+	user, err := app.models.Users.GetByEmail(r.Context(), input.Email)
 	switch {
 	case errors.Is(err, data.ErrRecordNotFound):
 		// Fall through to the generic answer.
@@ -100,7 +117,7 @@ func (app *application) createActivationTokenHandler(w http.ResponseWriter, r *h
 		app.serverErrorResponse(w, r, err)
 		return
 	case !user.Activated:
-		token, err := app.models.Tokens.New(user.ID, 3*24*time.Hour, data.ScopeActivation)
+		token, err := app.models.Tokens.New(r.Context(), user.ID, 3*24*time.Hour, data.ScopeActivation)
 		if err != nil {
 			app.serverErrorResponse(w, r, err)
 			return
@@ -138,7 +155,7 @@ func (app *application) createPasswordResetTokenHandler(w http.ResponseWriter, r
 		return
 	}
 
-	user, err := app.models.Users.GetByEmail(input.Email)
+	user, err := app.models.Users.GetByEmail(r.Context(), input.Email)
 	switch {
 	case errors.Is(err, data.ErrRecordNotFound):
 		// Fall through to the generic answer.
@@ -146,7 +163,7 @@ func (app *application) createPasswordResetTokenHandler(w http.ResponseWriter, r
 		app.serverErrorResponse(w, r, err)
 		return
 	default:
-		token, err := app.models.Tokens.New(user.ID, 45*time.Minute, data.ScopePasswordReset)
+		token, err := app.models.Tokens.New(r.Context(), user.ID, 45*time.Minute, data.ScopePasswordReset)
 		if err != nil {
 			app.serverErrorResponse(w, r, err)
 			return

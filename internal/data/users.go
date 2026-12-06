@@ -7,7 +7,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/validator"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -36,14 +36,14 @@ var (
 	ErrDuplicateEmail = errors.New("duplicate email")
 )
 
-func (m UsersModel) GetByEmail(email string) (*User, error) {
+func (m UsersModel) GetByEmail(ctx context.Context, email string) (*User, error) {
 	query := `
 	SELECT id, created_at, name, email, password_hash, activated, version
 	FROM users
 	WHERE email = $1`
 	var user User
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	err := m.DB.QueryRowContext(ctx, query, email).Scan(
@@ -65,14 +65,14 @@ func (m UsersModel) GetByEmail(email string) (*User, error) {
 	return &user, nil
 
 }
-func (m UsersModel) Insert(user *User) error {
+func (m UsersModel) Insert(ctx context.Context, user *User) error {
 	query := `INSERT INTO users(name, email, password_hash, activated)
 	VALUES ($1, $2, $3, $4)
 	RETURNING id, created_at, version
 	`
 	args := []interface{}{user.Name, user.Email, user.Password.hash, user.Activated}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	err := m.DB.QueryRowContext(ctx, query, args...).Scan(&user.ID, &user.Created_at, &user.Version)
@@ -87,7 +87,7 @@ func (m UsersModel) Insert(user *User) error {
 	}
 	return nil
 }
-func (m UsersModel) Update(user *User) error {
+func (m UsersModel) Update(ctx context.Context, user *User) error {
 	query := `
 	UPDATE users
 	SET name = $1, email = $2, password_hash = $3, activated = $4, version = version + 1
@@ -103,7 +103,7 @@ func (m UsersModel) Update(user *User) error {
 		user.Version,
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	err := m.DB.QueryRowContext(ctx, query, args...).Scan(&user.Version)
@@ -119,7 +119,7 @@ func (m UsersModel) Update(user *User) error {
 	}
 	return nil
 }
-func (m UsersModel) GetForToken(tokenScope string, tokenPlainText string) (*User, error) {
+func (m UsersModel) GetForToken(ctx context.Context, tokenScope string, tokenPlainText string) (*User, error) {
 	tokenHash := sha256.Sum256([]byte(tokenPlainText))
 	query := `SELECT users.id, users.created_at, users.name, users.email, users.password_hash, users.activated, users.version
         FROM users
@@ -130,7 +130,7 @@ func (m UsersModel) GetForToken(tokenScope string, tokenPlainText string) (*User
         AND tokens.expiry > $3`
 
 	args := []interface{}{tokenHash[:], tokenScope, time.Now()}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var user User
 

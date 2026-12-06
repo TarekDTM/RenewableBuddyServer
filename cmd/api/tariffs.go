@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/data"
-	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/data"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/validator"
 	"github.com/shopspring/decimal"
 )
 
 func (app *application) listTariffSchemesHandler(w http.ResponseWriter, r *http.Request) {
-	schemes, err := app.models.TariffSchemes.GetAll()
+	schemes, err := app.models.TariffSchemes.GetAll(r.Context())
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
@@ -28,7 +28,7 @@ func (app *application) getTariffSchemeOr404(w http.ResponseWriter, r *http.Requ
 		app.notFoundResponse(w, r)
 		return nil, false
 	}
-	scheme, err := app.models.TariffSchemes.Get(id)
+	scheme, err := app.models.TariffSchemes.Get(r.Context(), id)
 	if err != nil {
 		switch {
 		case errors.Is(err, data.ErrRecordNotFound):
@@ -96,7 +96,7 @@ func (app *application) createTariffSchemeHandler(w http.ResponseWriter, r *http
 		return
 	}
 
-	if err := app.models.TariffSchemes.Insert(scheme); err != nil {
+	if err := app.models.TariffSchemes.Insert(r.Context(), scheme); err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
 	}
@@ -157,7 +157,7 @@ func (app *application) updateTariffSchemeHandler(w http.ResponseWriter, r *http
 		return
 	}
 
-	err := app.models.TariffSchemes.Update(scheme)
+	err := app.models.TariffSchemes.Update(r.Context(), scheme)
 	if err != nil {
 		switch {
 		case errors.Is(err, data.ErrEditConflict):
@@ -195,7 +195,7 @@ func (app *application) replaceTariffTiersHandler(w http.ResponseWriter, r *http
 		return
 	}
 
-	err = app.models.TariffSchemes.ReplaceTiers(id, input.Tiers)
+	err = app.models.TariffSchemes.ReplaceTiers(r.Context(), id, input.Tiers)
 	if err != nil {
 		switch {
 		case errors.Is(err, data.ErrRecordNotFound):
@@ -206,7 +206,7 @@ func (app *application) replaceTariffTiersHandler(w http.ResponseWriter, r *http
 		return
 	}
 
-	scheme, err := app.models.TariffSchemes.Get(id)
+	scheme, err := app.models.TariffSchemes.Get(r.Context(), id)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
@@ -245,7 +245,7 @@ func (app *application) replaceTariffGroupsHandler(w http.ResponseWriter, r *htt
 		return
 	}
 
-	err = app.models.TariffSchemes.ReplaceGroups(id, *input.Groups)
+	err = app.models.TariffSchemes.ReplaceGroups(r.Context(), id, *input.Groups)
 	if err != nil {
 		switch {
 		case errors.Is(err, data.ErrRecordNotFound):
@@ -256,7 +256,7 @@ func (app *application) replaceTariffGroupsHandler(w http.ResponseWriter, r *htt
 		return
 	}
 
-	scheme, err := app.models.TariffSchemes.Get(id)
+	scheme, err := app.models.TariffSchemes.Get(r.Context(), id)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
@@ -273,13 +273,13 @@ func (app *application) deleteTariffSchemeHandler(w http.ResponseWriter, r *http
 		app.notFoundResponse(w, r)
 		return
 	}
-	err = app.models.TariffSchemes.Delete(id)
+	err = app.models.TariffSchemes.Delete(r.Context(), id)
 	if err != nil {
 		switch {
 		case errors.Is(err, data.ErrRecordNotFound):
 			app.notFoundResponse(w, r)
 		case errors.Is(err, data.ErrInUse):
-			app.conflictResponse(w, r, "this tariff scheme is used by one or more projects")
+			app.conflictResponse(w, r, "tariff_in_use", "this tariff scheme is used by one or more projects")
 		default:
 			app.serverErrorResponse(w, r, err)
 		}
@@ -310,4 +310,119 @@ func (n *nullableDecimal) UnmarshalJSON(b []byte) error {
 	}
 	n.value = &d
 	return nil
+}
+
+// quoteTariffHandler prices months with a tariff, so clients don't repeat
+// the pricing rules: "kwh" lists monthly totals to price, "bills" lists
+// monthly bills to turn back into kWh. The tariff is a saved scheme
+// (scheme_id), unsaved rates (scheme, as the admin dashboard previews them)
+// or a flat rate per kWh (flat_rate).
+func (app *application) quoteTariffHandler(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		SchemeID *int64 `json:"scheme_id"`
+		Scheme   *struct {
+			Currency     string             `json:"currency"`
+			StampPerKWh  decimal.Decimal    `json:"stamp_per_kwh"`
+			ZeroMonthFee *decimal.Decimal   `json:"zero_month_fee"`
+			Tiers        []data.TariffTier  `json:"tiers"`
+			Groups       []data.TariffGroup `json:"groups"`
+		} `json:"scheme"`
+		FlatRate *decimal.Decimal  `json:"flat_rate"`
+		KWh      []decimal.Decimal `json:"kwh"`
+		Bills    []decimal.Decimal `json:"bills"`
+	}
+	if err := app.readJSON(w, r, &input); err != nil {
+		app.badRequestResponse(w, r, err)
+		return
+	}
+
+	v := validator.New()
+	given := 0
+	for _, set := range []bool{input.SchemeID != nil, input.Scheme != nil, input.FlatRate != nil} {
+		if set {
+			given++
+		}
+	}
+	v.Check(given == 1, "tariff", "must be one of: scheme_id, scheme, flat_rate")
+	v.Check(len(input.KWh)+len(input.Bills) > 0, "kwh", "must contain at least one value")
+	v.Check(len(input.KWh) <= 50, "kwh", "must not contain more than 50 values")
+	v.Check(len(input.Bills) <= 50, "bills", "must not contain more than 50 values")
+	limit := decimal.New(1, 8)
+	for _, list := range []struct {
+		key    string
+		values []decimal.Decimal
+	}{{"kwh", input.KWh}, {"bills", input.Bills}} {
+		for _, x := range list.values {
+			v.Check(!x.IsNegative() && x.LessThan(limit), list.key, "must be between 0 and 99999999.99")
+		}
+	}
+	if input.FlatRate != nil {
+		v.Check(input.FlatRate.IsPositive() && input.FlatRate.LessThan(decimal.New(1, 6)), "flat_rate", "must be between 0 and 999999.9999")
+	}
+
+	scheme := &data.TariffScheme{Currency: "EGP"}
+	switch {
+	case input.Scheme != nil:
+		scheme.StampPerKWh = input.Scheme.StampPerKWh
+		scheme.ZeroMonthFee = input.Scheme.ZeroMonthFee
+		scheme.Tiers, scheme.Groups = input.Scheme.Tiers, input.Scheme.Groups
+		if input.Scheme.Currency != "" {
+			scheme.Currency = input.Scheme.Currency
+		}
+		if len(scheme.Groups) > 0 {
+			data.ValidateTariffGroups(v, scheme.Groups)
+		} else {
+			data.ValidateTariffTiers(v, scheme.Tiers)
+		}
+		v.Check(!scheme.StampPerKWh.IsNegative(), "stamp_per_kwh", "must not be negative")
+		v.Check(scheme.ZeroMonthFee == nil || !scheme.ZeroMonthFee.IsNegative(), "zero_month_fee", "must not be negative")
+	case input.FlatRate != nil:
+		// A flat rate is one open band.
+		scheme.Tiers = []data.TariffTier{{TierNo: 1, RatePerKWh: *input.FlatRate}}
+	}
+	if !v.Valid() {
+		app.failedValidationResponse(w, r, v.Errors)
+		return
+	}
+	if input.SchemeID != nil {
+		s, err := app.models.TariffSchemes.Get(r.Context(), *input.SchemeID)
+		if err != nil {
+			if errors.Is(err, data.ErrRecordNotFound) {
+				v.AddError("scheme_id", "does not exist")
+				app.failedValidationResponse(w, r, v.Errors)
+				return
+			}
+			app.serverErrorResponse(w, r, err)
+			return
+		}
+		if !s.HasRates() {
+			v.AddError("scheme_id", "must be a scheme with rates")
+			app.failedValidationResponse(w, r, v.Errors)
+			return
+		}
+		scheme = s
+	}
+
+	type billQuote struct {
+		Bill decimal.Decimal  `json:"bill"`
+		KWh  *decimal.Decimal `json:"kwh"` // null: no consumption costs that much
+	}
+	quotes := make([]data.MonthQuote, 0, len(input.KWh))
+	for _, kwh := range input.KWh {
+		quotes = append(quotes, scheme.Quote(kwh))
+	}
+	bills := make([]billQuote, 0, len(input.Bills))
+	for _, bill := range input.Bills {
+		b := billQuote{Bill: bill}
+		if kwh, ok := scheme.KWhForBill(bill); ok {
+			b.KWh = &kwh
+		}
+		bills = append(bills, b)
+	}
+	err := app.writeJSON(w, http.StatusOK, envelope{"data": envelope{
+		"currency": scheme.Currency, "quotes": quotes, "bills": bills,
+	}}, nil)
+	if err != nil {
+		app.serverErrorResponse(w, r, err)
+	}
 }

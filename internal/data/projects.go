@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/validator"
 	"github.com/shopspring/decimal"
 )
 
@@ -100,7 +100,7 @@ func mapProjectWriteError(err error) error {
 	return err
 }
 
-func (m ProjectsModel) Insert(p *Project) error {
+func (m ProjectsModel) Insert(ctx context.Context, p *Project) error {
 	query := `INSERT INTO projects (user_id, title, site_type, monthly_bill, tariff_scheme_id,
 		flat_electricity_rate, latitude, longitude, daily_load_kwh, system_kwp)
 	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -108,7 +108,7 @@ func (m ProjectsModel) Insert(p *Project) error {
 	args := []any{p.UserID, p.Title, p.SiteType, p.MonthlyBill, p.TariffSchemeID,
 		p.FlatElectricityRate, p.Latitude, p.Longitude, p.DailyLoadKWh, p.SystemKWp}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	err := m.DB.QueryRowContext(ctx, query, args...).Scan(&p.ID, &p.CreatedAt, &p.UpdatedAt, &p.Version)
 	return mapProjectWriteError(err)
@@ -116,7 +116,7 @@ func (m ProjectsModel) Insert(p *Project) error {
 
 // Get returns the project only if it belongs to userID; a project owned by
 // someone else is reported as not found.
-func (m ProjectsModel) Get(id, userID int64) (*Project, error) {
+func (m ProjectsModel) Get(ctx context.Context, id, userID int64) (*Project, error) {
 	if id < 1 {
 		return nil, ErrRecordNotFound
 	}
@@ -124,7 +124,7 @@ func (m ProjectsModel) Get(id, userID int64) (*Project, error) {
 	FROM projects
 	WHERE id = $1 AND user_id = $2`
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	var p Project
@@ -139,7 +139,7 @@ func (m ProjectsModel) Get(id, userID int64) (*Project, error) {
 }
 
 // GetAllForUser lists the user's projects, optionally filtered by title.
-func (m ProjectsModel) GetAllForUser(userID int64, title string, filters Filters) ([]*Project, Metadata, error) {
+func (m ProjectsModel) GetAllForUser(ctx context.Context, userID int64, title string, filters Filters) ([]*Project, Metadata, error) {
 	query := fmt.Sprintf(`SELECT count(*) OVER(), `+projectColumns+`
 	FROM projects
 	WHERE user_id = $1
@@ -147,7 +147,7 @@ func (m ProjectsModel) GetAllForUser(userID int64, title string, filters Filters
 	ORDER BY %s %s, id ASC
 	LIMIT $3 OFFSET $4`, filters.sortColumn(), filters.sortDirection())
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	rows, err := m.DB.QueryContext(ctx, query, userID, title, filters.limit(), filters.offset())
@@ -173,7 +173,7 @@ func (m ProjectsModel) GetAllForUser(userID int64, title string, filters Filters
 
 // Update saves the project if nobody changed it since it was read
 // (optimistic locking on version); otherwise it returns ErrEditConflict.
-func (m ProjectsModel) Update(p *Project) error {
+func (m ProjectsModel) Update(ctx context.Context, p *Project) error {
 	query := `UPDATE projects
 	SET title = $1, site_type = $2, monthly_bill = $3, tariff_scheme_id = $4,
 		flat_electricity_rate = $5, latitude = $6, longitude = $7, daily_load_kwh = $8,
@@ -183,7 +183,7 @@ func (m ProjectsModel) Update(p *Project) error {
 	args := []any{p.Title, p.SiteType, p.MonthlyBill, p.TariffSchemeID, p.FlatElectricityRate,
 		p.Latitude, p.Longitude, p.DailyLoadKWh, p.SystemKWp, p.ID, p.UserID, p.Version}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	err := m.DB.QueryRowContext(ctx, query, args...).Scan(&p.UpdatedAt, &p.Version)
@@ -197,11 +197,11 @@ func (m ProjectsModel) Update(p *Project) error {
 }
 
 // Delete removes the project if it belongs to userID.
-func (m ProjectsModel) Delete(id, userID int64) error {
+func (m ProjectsModel) Delete(ctx context.Context, id, userID int64) error {
 	if id < 1 {
 		return ErrRecordNotFound
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	result, err := m.DB.ExecContext(ctx, `DELETE FROM projects WHERE id = $1 AND user_id = $2`, id, userID)

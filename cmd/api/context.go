@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/data"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/data"
 )
 
 type ContextKey string

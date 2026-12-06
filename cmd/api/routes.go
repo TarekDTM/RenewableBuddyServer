@@ -4,7 +4,7 @@ import (
 	"expvar"
 	"net/http"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/apidocs"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/apidocs"
 	"github.com/julienschmidt/httprouter"
 )
 
@@ -32,6 +32,7 @@ func (app *application) routes() http.Handler {
 	router.HandlerFunc(http.MethodGet, "/v1/tariff-schemes", app.requireActivatedUser(app.listTariffSchemesHandler))
 	router.HandlerFunc(http.MethodPost, "/v1/tariff-schemes", app.requirePermission("tariffs:write", app.createTariffSchemeHandler))
 	router.HandlerFunc(http.MethodGet, "/v1/tariff-schemes/:id", app.requireActivatedUser(app.showTariffSchemeHandler))
+	router.HandlerFunc(http.MethodPost, "/v1/tariff-quote", app.requireActivatedUser(app.quoteTariffHandler))
 	router.HandlerFunc(http.MethodPatch, "/v1/tariff-schemes/:id", app.requirePermission("tariffs:write", app.updateTariffSchemeHandler))
 	router.HandlerFunc(http.MethodDelete, "/v1/tariff-schemes/:id", app.requirePermission("tariffs:write", app.deleteTariffSchemeHandler))
 	router.HandlerFunc(http.MethodPut, "/v1/tariff-schemes/:id/tiers", app.requirePermission("tariffs:write", app.replaceTariffTiersHandler))

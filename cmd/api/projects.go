@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/data"
-	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/data"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/validator"
 	"github.com/shopspring/decimal"
 )
 
@@ -20,7 +20,7 @@ func (app *application) loadProject(w http.ResponseWriter, r *http.Request) (*da
 		return nil, false
 	}
 	user := app.contextGetUser(r)
-	project, err := app.models.Projects.Get(id, user.ID)
+	project, err := app.models.Projects.Get(r.Context(), id, user.ID)
 	if err != nil {
 		switch {
 		case errors.Is(err, data.ErrRecordNotFound):
@@ -39,7 +39,7 @@ func (app *application) checkTariffScheme(w http.ResponseWriter, r *http.Request
 	if p.TariffSchemeID == nil || *p.TariffSchemeID < 1 {
 		return true
 	}
-	exists, err := app.models.TariffSchemes.Exists(*p.TariffSchemeID)
+	exists, err := app.models.TariffSchemes.Exists(r.Context(), *p.TariffSchemeID)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return false
@@ -96,7 +96,7 @@ func (app *application) createProjectHandler(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	err := app.models.Projects.Insert(project)
+	err := app.models.Projects.Insert(r.Context(), project)
 	if err != nil {
 		switch {
 		case errors.Is(err, data.ErrUnknownTariffScheme):
@@ -148,7 +148,7 @@ func (app *application) listProjectsHandler(w http.ResponseWriter, r *http.Reque
 	}
 
 	user := app.contextGetUser(r)
-	projects, metadata, err := app.models.Projects.GetAllForUser(user.ID, input.Title, input.Filters)
+	projects, metadata, err := app.models.Projects.GetAllForUser(r.Context(), user.ID, input.Title, input.Filters)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
@@ -227,7 +227,7 @@ func (app *application) updateProjectHandler(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	err := app.models.Projects.Update(project)
+	err := app.models.Projects.Update(r.Context(), project)
 	if err != nil {
 		switch {
 		case errors.Is(err, data.ErrEditConflict):
@@ -254,7 +254,7 @@ func (app *application) deleteProjectHandler(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	user := app.contextGetUser(r)
-	err = app.models.Projects.Delete(id, user.ID)
+	err = app.models.Projects.Delete(r.Context(), id, user.ID)
 	if err != nil {
 		switch {
 		case errors.Is(err, data.ErrRecordNotFound):

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/validator"
 )
 
 type EdocModel struct {
@@ -33,18 +33,18 @@ func ValidateEDoc(v *validator.Validator, doc *EnergyDocuments) {
 
 }
 
-func (e EdocModel) Insert(energyDocument *EnergyDocuments) error {
+func (e EdocModel) Insert(ctx context.Context, energyDocument *EnergyDocuments) error {
 	query :=
 		`INSERT INTO energy_document(title,about,storage_url)
 	VALUES ($1,$2,$3)
 	RETURNING id, created_at,version`
 	args := []interface{}{energyDocument.Title, energyDocument.Description, energyDocument.StorageURL}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	return e.DB.QueryRowContext(ctx, query, args...).Scan(&energyDocument.ID, &energyDocument.CreatedAt, &energyDocument.Version)
 }
 
-func (e EdocModel) Get(id int64) (*EnergyDocuments, error) {
+func (e EdocModel) Get(ctx context.Context, id int64) (*EnergyDocuments, error) {
 	if id < 1 {
 		return nil, ErrRecordNotFound
 	}
@@ -55,7 +55,7 @@ func (e EdocModel) Get(id int64) (*EnergyDocuments, error) {
 	`
 	var eDoc EnergyDocuments
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	err := e.DB.QueryRowContext(ctx, query, id).Scan(
 		&eDoc.ID,
@@ -76,7 +76,7 @@ func (e EdocModel) Get(id int64) (*EnergyDocuments, error) {
 	}
 	return &eDoc, nil
 }
-func (e EdocModel) GetAll(title string, filters Filters) ([]*EnergyDocuments, Metadata, error) {
+func (e EdocModel) GetAll(ctx context.Context, title string, filters Filters) ([]*EnergyDocuments, Metadata, error) {
 	query := fmt.Sprintf(`SELECT count(*) OVER(), id, created_at, title, storage_url, about, version
 	FROM energy_document
 	WHERE (to_tsvector('simple',title) @@ plainto_tsquery('simple', $1)  OR $1 = '')
@@ -84,7 +84,7 @@ func (e EdocModel) GetAll(title string, filters Filters) ([]*EnergyDocuments, Me
 	ORDER BY %s %s , id ASC
 	LIMIT $2 OFFSET $3 `, filters.sortColumn(), filters.sortDirection())
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	args := []interface{}{title, filters.limit(), filters.offset()}
 	rows, err := e.DB.QueryContext(ctx, query, args...)
@@ -118,7 +118,7 @@ func (e EdocModel) GetAll(title string, filters Filters) ([]*EnergyDocuments, Me
 	return edocs, metaData, nil
 }
 
-func (e EdocModel) Update(energyDocument *EnergyDocuments) error {
+func (e EdocModel) Update(ctx context.Context, energyDocument *EnergyDocuments) error {
 	query := `UPDATE energy_document
 	SET title = $1, about = $2, storage_url = $3, version = version + 1
 	WHERE id = $4 AND version = $5
@@ -131,7 +131,7 @@ func (e EdocModel) Update(energyDocument *EnergyDocuments) error {
 		energyDocument.Version,
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	err := e.DB.QueryRowContext(ctx, query, args...).Scan(&energyDocument.Version)
 	if err != nil {
@@ -145,7 +145,7 @@ func (e EdocModel) Update(energyDocument *EnergyDocuments) error {
 	return nil
 }
 
-func (e EdocModel) Delete(id int64) error {
+func (e EdocModel) Delete(ctx context.Context, id int64) error {
 	if id < 1 {
 		return ErrRecordNotFound
 	}
@@ -153,7 +153,7 @@ func (e EdocModel) Delete(id int64) error {
 	DELETE FROM energy_document
 	WHERE id =$1`
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	result, err := e.DB.ExecContext(ctx, query, id)
 

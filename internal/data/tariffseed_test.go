@@ -3,7 +3,7 @@ package data
 import (
 	"testing"
 
-	"github.com/TarekDTM/EnergyOptimizer/internal/validator"
+	"github.com/TarekDTM/RenewableBuddyServer/internal/validator"
 )
 
 func TestOfficialTariffsAreValid(t *testing.T) {
@@ -102,5 +102,34 @@ func TestValidateTariffGroups(t *testing.T) {
 		if v.Valid() {
 			t.Errorf("%s: expected an error", name)
 		}
+	}
+}
+
+func TestKWhForBillRoundTrips(t *testing.T) {
+	for _, s := range OfficialTariffs() {
+		for _, kwh := range []string{"40", "100", "300", "777", "1500"} {
+			bill := s.Cost(d(kwh))
+			got, ok := s.KWhForBill(bill)
+			if !ok || got.Sub(d(kwh)).Abs().GreaterThan(d("0.02")) {
+				t.Errorf("%s: KWhForBill(%s) = %s, %v; want about %s", s.Title, bill, got, ok, kwh)
+			}
+		}
+	}
+	res := OfficialTariffs()[0]
+	if got, ok := res.KWhForBill(d("0")); !ok || !got.IsZero() {
+		t.Errorf("KWhForBill(0) = %s, %v", got, ok)
+	}
+	if got, _ := res.KWhForBill(d("0.5")); !got.LessThan(d("1")) {
+		t.Errorf("a bill below the first group's fee should give about 0 kWh, got %s", got)
+	}
+}
+
+func TestQuoteReportsGroupAndZeroFee(t *testing.T) {
+	res := OfficialTariffs()[0]
+	if q := res.Quote(d("300")); q.Group == nil || *q.Group != 4 || q.ZeroFee {
+		t.Errorf("Quote(300) = %+v", q)
+	}
+	if q := res.Quote(d("0")); !q.ZeroFee || !q.Cost.Equal(d("9")) {
+		t.Errorf("Quote(0) = %+v", q)
 	}
 }

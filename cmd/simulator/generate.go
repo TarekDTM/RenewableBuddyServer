@@ -88,6 +88,10 @@ type site struct {
 	BatteryKWh float64  // 0 = no battery
 	Sensors    sensors
 	Board      *board // nil: no monitoring board
+	// Profile picks the load curve: "" is the household curve the
+	// scenarios use; "home-seasonal" adds summer air conditioning and a
+	// winter water heater; "pump" is a farm's irrigation pump.
+	Profile string
 }
 
 // sim generates a physically consistent stream of readings for a site.
@@ -165,8 +169,7 @@ func (s *sim) next(t time.Time, dt time.Duration) reading {
 		pv = boardOut.ac
 	}
 
-	load := (350 + 600*gauss(h, 8, 0.7) + 700*gauss(h, 14, 2.5) + 1400*gauss(h, 20.5, 1.5)) * s.LoadScale
-	load *= 0.95 + 0.1*s.rng.Float64()
+	load := s.loadWatts(local, h)
 
 	batt := 0.0 // + charging, - discharging, W
 	if s.BatteryKWh > 0 {
@@ -297,4 +300,42 @@ func (s *sim) series(now time.Time, span, step time.Duration, drop func(time.Tim
 		}
 	}
 	return out
+}
+
+// loadWatts is the site's consumption at local time h (hours).
+func (s *sim) loadWatts(local time.Time, h float64) float64 {
+	noise := 0.95 + 0.1*s.rng.Float64()
+	household := 350 + 600*gauss(h, 8, 0.7) + 700*gauss(h, 14, 2.5) + 1400*gauss(h, 20.5, 1.5)
+	switch s.Profile {
+	case "home-seasonal":
+		// Air conditioning through the hot afternoon and evening, by
+		// month; an electric water heater on winter mornings.
+		ac := [13]float64{0, 0, 0, 0, 0.1, 0.4, 0.8, 1, 1, 0.75, 0.3, 0, 0}[local.Month()]
+		heater := [13]float64{0, 1, 1, 0.6, 0.2, 0, 0, 0, 0, 0, 0.2, 0.7, 1}[local.Month()]
+		w := household + 1800*ac*(gauss(h, 15.5, 2.8)+0.8*gauss(h, 22, 2.2)) + 900*heater*gauss(h, 7, 1)
+		return w * s.LoadScale * noise
+	case "pump":
+		// A 5.5 kW (7.5 hp) borehole pump that irrigates on watering days,
+		// starting at 07:00; summer needs more days and longer runs. The
+		// guard house and lights draw a little all the time.
+		m := local.Month()
+		share := [13]float64{0, 0.4, 0.45, 0.55, 0.65, 0.75, 0.85, 0.9, 0.9, 0.8, 0.65, 0.5, 0.4}[m]
+		hours := [13]float64{0, 4, 4.5, 5.5, 6.5, 7.5, 8.5, 9, 9, 8, 6.5, 5, 4}[m]
+		w := 180 + 250*gauss(h, 20, 2)
+		if dayChance(local, 11) < share && h >= 7 && h < 7+hours {
+			w += 5500
+		}
+		return w * s.LoadScale * noise
+	}
+	return household * s.LoadScale * noise
+}
+
+// dayChance is a number in [0, 1) fixed for the local day, so a whole day
+// shares one decision (a watering day, a cloudy day).
+func dayChance(local time.Time, salt int) float64 {
+	x := uint64(local.Year()*1000+local.YearDay())*2654435761 + uint64(salt)*40503
+	x ^= x >> 13
+	x *= 0x5bd1e995
+	x ^= x >> 15
+	return float64(x%10000) / 10000
 }

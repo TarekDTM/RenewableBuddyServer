@@ -33,8 +33,8 @@ type Stats struct {
 	ProjectsWithBoard int64 `json:"projects_with_board"` // sent string readings in the last 30 days
 }
 
-func (m AdminModel) Stats() (*Stats, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func (m AdminModel) Stats(ctx context.Context) (*Stats, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var s Stats
 	err := m.DB.QueryRowContext(ctx, `SELECT
@@ -85,14 +85,14 @@ func scanAdminUser(row interface{ Scan(...any) error }, u *AdminUser, extra ...a
 }
 
 // ListUsers lists users whose name or email contains search.
-func (m AdminModel) ListUsers(search string, filters Filters) ([]*AdminUser, Metadata, error) {
+func (m AdminModel) ListUsers(ctx context.Context, search string, filters Filters) ([]*AdminUser, Metadata, error) {
 	query := fmt.Sprintf(`SELECT count(*) OVER(), %s
 	FROM users u
 	WHERE ($1 = '' OR u.email ILIKE '%%' || $1 || '%%' OR u.name ILIKE '%%' || $1 || '%%')
 	ORDER BY u.%s %s, u.id ASC
 	LIMIT $2 OFFSET $3`, adminUserColumns, filters.sortColumn(), filters.sortDirection())
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	rows, err := m.DB.QueryContext(ctx, query, search, filters.limit(), filters.offset())
 	if err != nil {
@@ -115,8 +115,8 @@ func (m AdminModel) ListUsers(search string, filters Filters) ([]*AdminUser, Met
 	return users, calculateMetadata(total, filters.Page, filters.PageSize), nil
 }
 
-func (m AdminModel) GetUser(id int64) (*AdminUser, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+func (m AdminModel) GetUser(ctx context.Context, id int64) (*AdminUser, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var u AdminUser
 	err := scanAdminUser(m.DB.QueryRowContext(ctx, `SELECT `+adminUserColumns+` FROM users u WHERE u.id = $1`, id), &u)
@@ -130,8 +130,8 @@ func (m AdminModel) GetUser(id int64) (*AdminUser, error) {
 }
 
 // UpdateUser saves the name and activation state if the version matches.
-func (m AdminModel) UpdateUser(u *AdminUser) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+func (m AdminModel) UpdateUser(ctx context.Context, u *AdminUser) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	err := m.DB.QueryRowContext(ctx, `UPDATE users
 	SET name = $1, activated = $2, version = version + 1
@@ -145,8 +145,8 @@ func (m AdminModel) UpdateUser(u *AdminUser) error {
 
 // DeleteUser removes the user with their tokens, permissions, projects,
 // devices and telemetry.
-func (m AdminModel) DeleteUser(id int64) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (m AdminModel) DeleteUser(ctx context.Context, id int64) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	res, err := m.DB.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, id)
 	if err != nil {
@@ -159,8 +159,8 @@ func (m AdminModel) DeleteUser(id int64) error {
 }
 
 // AllPermissions lists every permission code.
-func (m AdminModel) AllPermissions() ([]string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+func (m AdminModel) AllPermissions(ctx context.Context) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	rows, err := m.DB.QueryContext(ctx, `SELECT code FROM permissions ORDER BY code`)
 	if err != nil {
@@ -180,8 +180,8 @@ func (m AdminModel) AllPermissions() ([]string, error) {
 
 // SetPermissions replaces the user's permissions with codes. It returns
 // ErrUnknownPermission if any code doesn't exist.
-func (m AdminModel) SetPermissions(userID int64, codes []string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func (m AdminModel) SetPermissions(ctx context.Context, userID int64, codes []string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	tx, err := m.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -227,7 +227,7 @@ type AdminProject struct {
 
 // ListProjects lists every project, optionally filtered by title or owner
 // email, and by owner.
-func (m AdminModel) ListProjects(search string, ownerID int64, filters Filters) ([]*AdminProject, Metadata, error) {
+func (m AdminModel) ListProjects(ctx context.Context, search string, ownerID int64, filters Filters) ([]*AdminProject, Metadata, error) {
 	query := fmt.Sprintf(`SELECT count(*) OVER(), p.id, p.title, p.site_type, p.created_at, p.system_kwp::float8,
 		u.id, u.name, u.email, t.title,
 		(SELECT count(*) FROM devices d WHERE d.project_id = p.id),
@@ -240,7 +240,7 @@ func (m AdminModel) ListProjects(search string, ownerID int64, filters Filters) 
 	ORDER BY p.%s %s, p.id ASC
 	LIMIT $3 OFFSET $4`, filters.sortColumn(), filters.sortDirection())
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	rows, err := m.DB.QueryContext(ctx, query, search, ownerID, filters.limit(), filters.offset())
 	if err != nil {
@@ -266,8 +266,8 @@ func (m AdminModel) ListProjects(search string, ownerID int64, filters Filters) 
 }
 
 // DeleteProject removes any user's project with its devices and telemetry.
-func (m AdminModel) DeleteProject(id int64) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (m AdminModel) DeleteProject(ctx context.Context, id int64) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	res, err := m.DB.ExecContext(ctx, `DELETE FROM projects WHERE id = $1`, id)
 	if err != nil {
