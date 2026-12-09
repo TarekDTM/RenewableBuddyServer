@@ -92,9 +92,13 @@ func (e *env) boardProject(r *run, label string, s site) (healthReport, error) {
 	if err != nil {
 		return healthReport{}, err
 	}
+	// Exactly one whole day, yesterday. Including today up to now would make
+	// the results depend on the time the scenario runs: before 14:00 the
+	// shaded-afternoon string would look shaded for too small a share of
+	// the day to be reported.
 	now := time.Now().In(e.tz)
-	yesterday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, e.tz).AddDate(0, 0, -1)
-	rs := newSim(s, e.yield, e.tz, e.seed).series(now, now.Sub(yesterday), 5*time.Minute, nil)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, e.tz)
+	rs := newSim(s, e.yield, e.tz, e.seed).series(today, today.Sub(today.AddDate(0, 0, -1)), 5*time.Minute, nil)
 	st := store{}
 	if !e.uploadAll(r, key, st, label, rs) {
 		return healthReport{}, fmt.Errorf("upload failed")
