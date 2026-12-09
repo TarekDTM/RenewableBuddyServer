@@ -1095,7 +1095,7 @@ components:
       type: apiKey
       in: cookie
       name: rb_session
-      description: Browser session from `POST /v1/tokens/authentication` with `"session": "cookie"`
+      description: 'Browser session from `POST /v1/tokens/authentication` with `"session": "cookie"`'
     deviceKey:
       type: apiKey
       in: header
