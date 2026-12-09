@@ -20,6 +20,7 @@ func (app *application) routes() http.Handler {
 	// API docs: the OpenAPI spec and a Swagger UI page that renders it
 	router.HandlerFunc(http.MethodGet, "/v1/openapi.yaml", apidocs.Spec)
 	router.HandlerFunc(http.MethodGet, "/docs", apidocs.UI("/v1/openapi.yaml"))
+	router.HandlerFunc(http.MethodGet, "/docs/:file", apidocs.Assets("/v1/openapi.yaml"))
 
 	// Energy documents: a shared library; reading and writing need permissions.
 	router.HandlerFunc(http.MethodGet, "/v1/energy-documents", app.requirePermission("edocs:read", app.listEnergyDocuments))

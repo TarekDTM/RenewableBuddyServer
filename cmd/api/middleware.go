@@ -216,8 +216,9 @@ func (app *application) requirePermission(code string, next http.HandlerFunc) ht
 }
 
 // securityHeaders sets headers that stop browsers from sniffing, framing or
-// running anything from API responses. The Swagger UI page needs its CDN, so
-// /docs gets a policy that allows it.
+// running anything from API responses. The Swagger UI page at /docs runs
+// its own scripts and styles (all served from /docs/), so it gets a policy
+// that allows those. Swagger UI sets inline style attributes.
 func (app *application) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -225,7 +226,7 @@ func (app *application) securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
 		if r.URL.Path == "/docs" {
-			h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: https:; frame-ancestors 'none'")
+			h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
 		} else {
 			h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 		}

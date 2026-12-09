@@ -107,16 +107,16 @@ address that isn't a trusted proxy. Without it, every request would appear to co
 
 **Security headers.** Every response carries `X-Content-Type-Options: nosniff`,
 `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a `Content-Security-Policy` of
-`default-src 'none'` (the API only serves JSON). `/docs` gets a policy that allows Swagger UI from
-unpkg. With `-env production`, `Strict-Transport-Security` is added too.
+`default-src 'none'` (the API only serves JSON). `/docs` gets a policy that allows Swagger UI's own
+scripts and styles, which the API serves itself. With `-env production`, `Strict-Transport-Security` is added too.
 
 ## API
 
 **Interactive docs:** with the API running, open http://localhost:4000/docs for Swagger UI. You
 can sign in with **Authorize** and try every endpoint there. The OpenAPI 3 spec it renders is at
 `/v1/openapi.yaml`, and you can import it into Postman or a client generator. The spec lives in
-`internal/apidocs/openapi.yaml` and is embedded in the binary. Swagger UI's own files load from a
-CDN (unpkg), so the page needs internet access. `TestOpenAPICoversRoutes` fails if a route in
+`internal/apidocs/openapi.yaml` and is embedded in the binary. Swagger UI 5.36.0 is embedded as well
+(`internal/apidocs/swaggerui/`), so the page works offline. `TestOpenAPICoversRoutes` fails if a route in
 `routes.go` has no entry in the spec, so add a new endpoint to both.
 
 **Errors** carry an English message and a stable code:

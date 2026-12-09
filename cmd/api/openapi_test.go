@@ -34,7 +34,7 @@ func TestOpenAPICoversRoutes(t *testing.T) {
 
 	routeRX := regexp.MustCompile(`(?:router\.HandlerFunc\(http\.Method(\w+)|router\.(GET|POST|PUT|PATCH|DELETE)\(), "([^"]+)"`)
 	paramRX := regexp.MustCompile(`:(\w+)`)
-	skip := map[string]bool{"/docs": true, "/v1/openapi.yaml": true}
+	skip := map[string]bool{"/docs": true, "/docs/:file": true, "/v1/openapi.yaml": true}
 
 	matches := routeRX.FindAllStringSubmatch(string(routes), -1)
 	if len(matches) == 0 {
