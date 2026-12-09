@@ -19,7 +19,10 @@ func Spec(w http.ResponseWriter, r *http.Request) {
 }
 
 // UI serves a Swagger UI page for the spec at specURL. The Swagger UI assets
-// load from a CDN, so the page needs internet access.
+// load from a CDN, so the page needs internet access. They are pinned to one
+// version with Subresource Integrity hashes, so the browser refuses them if
+// the CDN ever serves different files. To upgrade, change the version and
+// both hashes (openssl dgst -sha384 -binary FILE | openssl base64 -A).
 func UI(specURL string) http.HandlerFunc {
 	page := []byte(`<!DOCTYPE html>
 <html lang="en">
@@ -27,11 +30,11 @@ func UI(specURL string) http.HandlerFunc {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Renewable Buddy API docs</title>
-  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css">
+  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5.36.0/swagger-ui.css" integrity="sha384-z/AtSaOHGn5MJ5auAHXUypohywlIWLBZo1jeGmhdpVIbCnFhxAH92cwdV41oyINc" crossorigin="anonymous">
 </head>
 <body>
   <div id="swagger-ui"></div>
-  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js" crossorigin></script>
+  <script src="https://unpkg.com/swagger-ui-dist@5.36.0/swagger-ui-bundle.js" integrity="sha384-fUpRgC19yPykTqzdrUbdAg8NTiu16NEKf9U12J+IJWCg8/1mEI8f2+PEIz60Wyd+" crossorigin="anonymous"></script>
   <script>
     window.ui = SwaggerUIBundle({
       url: "` + specURL + `",

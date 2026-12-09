@@ -43,6 +43,7 @@ var rules = []rule{
 	r(`must be a positive integer`, "positive_integer"),
 	r(`must be a scheme with rates`, "scheme_without_rates"),
 	r(`must be an integer value`, "integer"),
+	r(`must be an http or https URL`, "invalid_url"),
 	r(`must be (?:a number )?between (?P<min>-?[\d.]+) and (?P<max>-?[\d.]+)`, "between"),
 	r(`must be below (?P<max>[\d.]+)`, "below"),
 	r(`must be a maximum of (?P<max>\d+)(?P<million> million)?`, "at_most"),

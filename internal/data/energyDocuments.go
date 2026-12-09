@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"time"
 
 	"github.com/TarekDTM/RenewableBuddyServer/internal/validator"
@@ -30,7 +31,17 @@ func ValidateEDoc(v *validator.Validator, doc *EnergyDocuments) {
 	v.Check(len(doc.Title) <= 500, "Title", "must not be more than 500 bytes long")
 	v.Check(doc.Description != "", "description", "must be provided")
 	v.Check(doc.StorageURL != "", "storage_url", "must be provided")
+	v.Check(len(doc.StorageURL) <= 2048, "storage_url", "must not be more than 2048 bytes long")
+	v.Check(doc.StorageURL == "" || isWebURL(doc.StorageURL), "storage_url", "must be an http or https URL")
 
+}
+
+// isWebURL reports whether s is an absolute http or https URL with a host.
+// Clients render storage_url as a link, so other schemes such as
+// javascript: or data: are refused.
+func isWebURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 func (e EdocModel) Insert(ctx context.Context, energyDocument *EnergyDocuments) error {

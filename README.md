@@ -475,3 +475,7 @@ the `string_readings` hypertable. `000011` adds tariff consumption groups (`tari
 `tariff_group_tiers`), `tariff_schemes.source` and the `admin:access` permission. `000012` adds
 `tariff_schemes.stamp_per_kwh` and `zero_month_fee`. A database
 already at version 6 only needs `migrate up`.
+
+## License
+
+[MIT](LICENSE)

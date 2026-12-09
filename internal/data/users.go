@@ -194,6 +194,17 @@ func (p *Password) Set(plainTextPassword string) error {
 
 }
 
+// dummyHash is a bcrypt hash, at the same cost as real ones, of a password
+// nobody has. Signing in with an unknown email checks the password against
+// it, so that answer takes as long as a wrong password and response times
+// don't reveal which emails have accounts.
+var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("renewable-buddy-no-such-account"), 12)
+
+// SpendPasswordCheck does the work of a password check that can't succeed.
+func SpendPasswordCheck(plainTextPassword string) {
+	_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(plainTextPassword))
+}
+
 func (p Password) Matches(plainTextPassword string) (bool, error) {
 	err := bcrypt.CompareHashAndPassword(p.hash, []byte(plainTextPassword))
 	if err != nil {

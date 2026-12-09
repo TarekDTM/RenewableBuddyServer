@@ -1,0 +1,14 @@
+# GitGuardian (ggshield) settings.
+# These files hold only the local development database password
+# (postgres://renewablebuddy:renewablebuddy@localhost...), used by Docker
+# Compose, CI and the tests. It is not a secret: real deployments set
+# RENEWABLE_BUDDY_DB_DSN from the environment.
+version: 2
+secret:
+  ignored_paths:
+    - docker-compose.yml
+    - .github/workflows/ci.yml
+    - README.md
+    - cmd/api/handlers_test.go
+    - cmd/simulator/main.go
+    - vendor/

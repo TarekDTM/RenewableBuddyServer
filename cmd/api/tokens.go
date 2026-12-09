@@ -36,6 +36,8 @@ func (app *application) createAuthenticationTokenHandler(w http.ResponseWriter, 
 	if err != nil {
 		switch {
 		case errors.Is(err, data.ErrRecordNotFound):
+			// Take as long as a wrong password would.
+			data.SpendPasswordCheck(input.PasswordPlainText)
 			app.invalidCredentialResponse(w, r)
 		default:
 			app.serverErrorResponse(w, r, err)
