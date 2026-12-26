@@ -14,3 +14,6 @@ secret:
     - vendor/
     # Placeholders and the public, read-only demo sign-in.
     - deploy/.env.example
+    # Only ${DB_PASSWORD} and ${DEMO_PASSWORD} references, filled in from
+    # the uncommitted deploy/.env; the generic detector reads them as values.
+    - deploy/docker-compose.yml
