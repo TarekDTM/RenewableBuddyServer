@@ -78,10 +78,7 @@ func (app *application) registerUserHandler(w http.ResponseWriter, r *http.Reque
 		}
 	})
 
-	err = app.writeJSON(w, http.StatusAccepted, envelope{"user": user}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusAccepted, envelope{"user": user}, nil)
 }
 
 func (app *application) activateUserHandler(w http.ResponseWriter, r *http.Request) {
@@ -131,10 +128,7 @@ func (app *application) activateUserHandler(w http.ResponseWriter, r *http.Reque
 		app.serverErrorResponse(w, r, err)
 		return
 	}
-	err = app.writeJSON(w, http.StatusOK, envelope{"user": user}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"user": user}, nil)
 }
 
 // showCurrentUserHandler returns the signed-in user, activated or not, so
@@ -150,10 +144,7 @@ func (app *application) showCurrentUserHandler(w http.ResponseWriter, r *http.Re
 	if permissions == nil {
 		permissions = data.Permissions{}
 	}
-	err = app.writeJSON(w, http.StatusOK, envelope{"user": user, "permissions": permissions}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"user": user, "permissions": permissions}, nil)
 }
 
 // updateUserPasswordHandler sets a new password using a password-reset
@@ -210,8 +201,5 @@ func (app *application) updateUserPasswordHandler(w http.ResponseWriter, r *http
 		}
 	}
 
-	err = app.writeJSON(w, http.StatusOK, envelope{"message": "your password was successfully reset"}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"message": "your password was successfully reset"}, nil)
 }

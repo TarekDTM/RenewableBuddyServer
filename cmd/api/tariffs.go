@@ -16,10 +16,7 @@ func (app *application) listTariffSchemesHandler(w http.ResponseWriter, r *http.
 		app.serverErrorResponse(w, r, err)
 		return
 	}
-	err = app.writeJSON(w, http.StatusOK, envelope{"data": schemes}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": schemes}, nil)
 }
 
 func (app *application) getTariffSchemeOr404(w http.ResponseWriter, r *http.Request) (*data.TariffScheme, bool) {
@@ -30,12 +27,7 @@ func (app *application) getTariffSchemeOr404(w http.ResponseWriter, r *http.Requ
 	}
 	scheme, err := app.models.TariffSchemes.Get(r.Context(), id)
 	if err != nil {
-		switch {
-		case errors.Is(err, data.ErrRecordNotFound):
-			app.notFoundResponse(w, r)
-		default:
-			app.serverErrorResponse(w, r, err)
-		}
+		app.lookupFailedResponse(w, r, err)
 		return nil, false
 	}
 	return scheme, true
@@ -46,10 +38,7 @@ func (app *application) showTariffSchemeHandler(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
-	err := app.writeJSON(w, http.StatusOK, envelope{"data": scheme}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": scheme}, nil)
 }
 
 // createTariffSchemeHandler creates a scheme, optionally with its tiers.
@@ -101,12 +90,7 @@ func (app *application) createTariffSchemeHandler(w http.ResponseWriter, r *http
 		return
 	}
 
-	headers := make(http.Header)
-	headers.Set("Location", fmt.Sprintf("/v1/tariff-schemes/%d", scheme.ID))
-	err := app.writeJSON(w, http.StatusCreated, envelope{"data": scheme}, headers)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeCreated(w, fmt.Sprintf("/v1/tariff-schemes/%d", scheme.ID), envelope{"data": scheme})
 }
 
 func (app *application) updateTariffSchemeHandler(w http.ResponseWriter, r *http.Request) {
@@ -116,13 +100,13 @@ func (app *application) updateTariffSchemeHandler(w http.ResponseWriter, r *http
 	}
 
 	var input struct {
-		Title         *string          `json:"title"`
-		Currency      *string          `json:"currency"`
-		EffectiveFrom *string          `json:"effective_from"`
-		Source        *string          `json:"source"`
-		StampPerKWh   *decimal.Decimal `json:"stamp_per_kwh"`
-		ZeroMonthFee  nullableDecimal  `json:"zero_month_fee"` // null clears it
-		Version       *int             `json:"version"`
+		Title         *string                   `json:"title"`
+		Currency      *string                   `json:"currency"`
+		EffectiveFrom *string                   `json:"effective_from"`
+		Source        *string                   `json:"source"`
+		StampPerKWh   *decimal.Decimal          `json:"stamp_per_kwh"`
+		ZeroMonthFee  optional[decimal.Decimal] `json:"zero_month_fee"` // null clears it
+		Version       *int                      `json:"version"`
 	}
 	if err := app.readJSON(w, r, &input); err != nil {
 		app.badRequestResponse(w, r, err)
@@ -147,8 +131,8 @@ func (app *application) updateTariffSchemeHandler(w http.ResponseWriter, r *http
 	if input.StampPerKWh != nil {
 		scheme.StampPerKWh = *input.StampPerKWh
 	}
-	if input.ZeroMonthFee.set {
-		scheme.ZeroMonthFee = input.ZeroMonthFee.value
+	if input.ZeroMonthFee.Set {
+		scheme.ZeroMonthFee = input.ZeroMonthFee.Value
 	}
 
 	v := validator.New()
@@ -167,14 +151,14 @@ func (app *application) updateTariffSchemeHandler(w http.ResponseWriter, r *http
 		}
 		return
 	}
-	err = app.writeJSON(w, http.StatusOK, envelope{"data": scheme}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": scheme}, nil)
 }
 
-// replaceTariffTiersHandler replaces the scheme's whole tier set.
-func (app *application) replaceTariffTiersHandler(w http.ResponseWriter, r *http.Request) {
+// replaceTariffRatesHandler replaces a scheme's tiers, groups or both in
+// one transaction. A list that isn't sent is left as it is; an empty
+// groups list makes the scheme a plain progressive one again.
+// PUT /tiers and PUT /groups are the same with one list each.
+func (app *application) replaceTariffRatesHandler(w http.ResponseWriter, r *http.Request) {
 	id, err := app.readIDParam(r)
 	if err != nil {
 		app.notFoundResponse(w, r)
@@ -182,51 +166,7 @@ func (app *application) replaceTariffTiersHandler(w http.ResponseWriter, r *http
 	}
 
 	var input struct {
-		Tiers []data.TariffTier `json:"tiers"`
-	}
-	if err := app.readJSON(w, r, &input); err != nil {
-		app.badRequestResponse(w, r, err)
-		return
-	}
-
-	v := validator.New()
-	if data.ValidateTariffTiers(v, input.Tiers); !v.Valid() {
-		app.failedValidationResponse(w, r, v.Errors)
-		return
-	}
-
-	err = app.models.TariffSchemes.ReplaceTiers(r.Context(), id, input.Tiers)
-	if err != nil {
-		switch {
-		case errors.Is(err, data.ErrRecordNotFound):
-			app.notFoundResponse(w, r)
-		default:
-			app.serverErrorResponse(w, r, err)
-		}
-		return
-	}
-
-	scheme, err := app.models.TariffSchemes.Get(r.Context(), id)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-		return
-	}
-	err = app.writeJSON(w, http.StatusOK, envelope{"data": scheme}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
-}
-
-// replaceTariffGroupsHandler replaces the scheme's consumption groups. An
-// empty list makes the scheme a plain progressive one again.
-func (app *application) replaceTariffGroupsHandler(w http.ResponseWriter, r *http.Request) {
-	id, err := app.readIDParam(r)
-	if err != nil {
-		app.notFoundResponse(w, r)
-		return
-	}
-
-	var input struct {
+		Tiers  *[]data.TariffTier  `json:"tiers"`
 		Groups *[]data.TariffGroup `json:"groups"`
 	}
 	if err := app.readJSON(w, r, &input); err != nil {
@@ -235,9 +175,12 @@ func (app *application) replaceTariffGroupsHandler(w http.ResponseWriter, r *htt
 	}
 
 	v := validator.New()
-	if input.Groups == nil {
-		v.AddError("groups", "must be provided (an empty list removes the groups)")
-	} else if len(*input.Groups) > 0 {
+	// Either list may be left out, but not both.
+	v.Check(input.Tiers != nil || input.Groups != nil, "tiers", "must be provided")
+	if input.Tiers != nil {
+		data.ValidateTariffTiers(v, *input.Tiers)
+	}
+	if input.Groups != nil && len(*input.Groups) > 0 {
 		data.ValidateTariffGroups(v, *input.Groups)
 	}
 	if !v.Valid() {
@@ -245,26 +188,16 @@ func (app *application) replaceTariffGroupsHandler(w http.ResponseWriter, r *htt
 		return
 	}
 
-	err = app.models.TariffSchemes.ReplaceGroups(r.Context(), id, *input.Groups)
-	if err != nil {
-		switch {
-		case errors.Is(err, data.ErrRecordNotFound):
-			app.notFoundResponse(w, r)
-		default:
-			app.serverErrorResponse(w, r, err)
-		}
+	if err := app.models.TariffSchemes.ReplaceRates(r.Context(), id, input.Tiers, input.Groups); err != nil {
+		app.lookupFailedResponse(w, r, err)
 		return
 	}
-
 	scheme, err := app.models.TariffSchemes.Get(r.Context(), id)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
 	}
-	err = app.writeJSON(w, http.StatusOK, envelope{"data": scheme}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": scheme}, nil)
 }
 
 func (app *application) deleteTariffSchemeHandler(w http.ResponseWriter, r *http.Request) {
@@ -285,31 +218,7 @@ func (app *application) deleteTariffSchemeHandler(w http.ResponseWriter, r *http
 		}
 		return
 	}
-	err = app.writeJSON(w, http.StatusOK, envelope{"message": "tariff scheme deleted successfully"}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
-}
-
-// nullableDecimal is an optional JSON field that can also be set to null:
-// set tells whether the field was sent, value is nil when it was null.
-type nullableDecimal struct {
-	set   bool
-	value *decimal.Decimal
-}
-
-func (n *nullableDecimal) UnmarshalJSON(b []byte) error {
-	n.set = true
-	if string(b) == "null" {
-		n.value = nil
-		return nil
-	}
-	var d decimal.Decimal
-	if err := d.UnmarshalJSON(b); err != nil {
-		return err
-	}
-	n.value = &d
-	return nil
+	app.writeJSON(w, http.StatusOK, envelope{"message": "tariff scheme deleted successfully"}, nil)
 }
 
 // quoteTariffHandler prices months with a tariff, so clients don't repeat
@@ -347,17 +256,16 @@ func (app *application) quoteTariffHandler(w http.ResponseWriter, r *http.Reques
 	v.Check(len(input.KWh)+len(input.Bills) > 0, "kwh", "must contain at least one value")
 	v.Check(len(input.KWh) <= 50, "kwh", "must not contain more than 50 values")
 	v.Check(len(input.Bills) <= 50, "bills", "must not contain more than 50 values")
-	limit := decimal.New(1, 8)
 	for _, list := range []struct {
 		key    string
 		values []decimal.Decimal
 	}{{"kwh", input.KWh}, {"bills", input.Bills}} {
 		for _, x := range list.values {
-			v.Check(!x.IsNegative() && x.LessThan(limit), list.key, "must be between 0 and 99999999.99")
+			v.Check(!x.IsNegative() && x.LessThan(data.MaxAmount), list.key, "must be between 0 and 99999999.99")
 		}
 	}
 	if input.FlatRate != nil {
-		v.Check(input.FlatRate.IsPositive() && input.FlatRate.LessThan(decimal.New(1, 6)), "flat_rate", "must be between 0 and 999999.9999")
+		v.Check(input.FlatRate.IsPositive() && input.FlatRate.LessThan(data.MaxRate), "flat_rate", "must be between 0 and 999999.9999")
 	}
 
 	scheme := &data.TariffScheme{Currency: "EGP"}
@@ -419,10 +327,7 @@ func (app *application) quoteTariffHandler(w http.ResponseWriter, r *http.Reques
 		}
 		bills = append(bills, b)
 	}
-	err := app.writeJSON(w, http.StatusOK, envelope{"data": envelope{
+	app.writeJSON(w, http.StatusOK, envelope{"data": envelope{
 		"currency": scheme.Currency, "quotes": quotes, "bills": bills,
 	}}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
 }

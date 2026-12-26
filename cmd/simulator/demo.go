@@ -33,15 +33,32 @@ type liveDevice struct {
 	sim *sim
 }
 
-func demoMode(c *client, db *devDB, tz *time.Location, seed int64, web, mailpit, email, password string, months int) ([]liveDevice, error) {
+// demoOptions are the -demo-admin and -demo-read-only flags.
+type demoOptions struct {
+	admin    bool // grant admin rights (local development)
+	readOnly bool // lock the account after setting it up (public demo)
+}
+
+func demoMode(c *client, db *devDB, tz *time.Location, seed int64, web, mailpit, email, password string, months int, opt demoOptions) ([]liveDevice, error) {
+	if opt.readOnly && db == nil {
+		return nil, fmt.Errorf("-demo-read-only needs the database (-db)")
+	}
 	fmt.Printf("Signing in as %s\n", email)
 	if err := c.signIn(email, password, mailpit); err != nil {
 		return nil, err
 	}
-	// The demo account is also the development admin, so the admin
-	// dashboard works straight after -demo. Development database only.
+	// Unlock the account while the example projects are rebuilt.
 	if db != nil {
-		for _, code := range []string{"tariffs:write", "admin:access", "edocs:read", "edocs:write", "metrics:read"} {
+		if err := db.setReadOnly(email, false); err != nil {
+			return nil, fmt.Errorf("unlocking %s: %w", email, err)
+		}
+	}
+	// Locally the demo account is also the admin, so the admin dashboard
+	// works straight after -demo. A public demo is an admin only while it
+	// seeds the official tariffs; the rights are taken back at the end.
+	adminCodes := []string{"tariffs:write", "admin:access", "edocs:read", "edocs:write", "metrics:read"}
+	if db != nil {
+		for _, code := range adminCodes {
 			if err := db.grant(email, code); err != nil {
 				fmt.Printf("Could not grant %s (%v).\n", code, err)
 			}
@@ -219,6 +236,22 @@ func demoMode(c *client, db *devDB, tz *time.Location, seed int64, web, mailpit,
 		}
 	}
 
+	if db != nil && !opt.admin {
+		for _, code := range adminCodes {
+			if code == "edocs:read" { // every account has it
+				continue
+			}
+			if err := db.revoke(email, code); err != nil {
+				return nil, fmt.Errorf("taking back %s: %w", code, err)
+			}
+		}
+	}
+	if opt.readOnly {
+		if err := db.setReadOnly(email, true); err != nil {
+			return nil, fmt.Errorf("locking %s: %w", email, err)
+		}
+		fmt.Println("The account is read-only: visitors can look around but not change anything.")
+	}
 	fmt.Printf("\nDemo account ready: %s / %s\n\n%s\n", email, password, strings.Join(lines, "\n"))
 	return live, nil
 }

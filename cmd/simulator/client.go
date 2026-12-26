@@ -22,6 +22,9 @@ type client struct {
 	http  *http.Client
 	gap   time.Duration
 	last  time.Time
+	// activateInDB, when set, activates new accounts directly in the
+	// database instead of through the email in Mailpit (-mailpit none).
+	activateInDB func(email string) error
 }
 
 func newClient(base string) *client {
@@ -241,6 +244,12 @@ func (c *client) signIn(email, password, mailpit string) error {
 // activate finds the newest activation email for email in Mailpit (sent
 // after since) and submits its token.
 func (c *client) activate(email, mailpit string, since time.Time) error {
+	if mailpit == "none" {
+		if c.activateInDB == nil {
+			return fmt.Errorf("-mailpit none needs the database (-db) to activate %s", email)
+		}
+		return c.activateInDB(email)
+	}
 	if mailpit == "" {
 		return errors.New("the account needs activating but -mailpit is empty")
 	}

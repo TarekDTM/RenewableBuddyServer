@@ -15,10 +15,12 @@ import (
 
 const dateLayout = "2006-01-02"
 
-// Column limits from migration 000006.
+// Column limits from migration 000006, both exclusive.
 var (
-	maxKWhBound = decimal.New(1, 8) // NUMERIC(10,2): below 10^8
-	maxRate     = decimal.New(1, 6) // NUMERIC(10,4): below 10^6
+	// MaxAmount bounds NUMERIC(10,2) columns: kWh band limits and money.
+	MaxAmount = decimal.New(1, 8)
+	// MaxRate bounds NUMERIC(10,4) columns: prices per kWh.
+	MaxRate = decimal.New(1, 6)
 )
 
 // TariffTier is one consumption band of a tiered tariff. Bands are
@@ -120,7 +122,7 @@ func (s *TariffScheme) KWhForBill(bill decimal.Decimal) (decimal.Decimal, bool) 
 	low, high := decimal.Zero, decimal.NewFromInt(1000)
 	for s.Cost(high).LessThan(bill) {
 		high = high.Mul(decimal.NewFromInt(2))
-		if high.GreaterThan(maxKWhBound) {
+		if high.GreaterThan(MaxAmount) {
 			return decimal.Zero, false
 		}
 	}
@@ -159,9 +161,9 @@ func ValidateTariffScheme(v *validator.Validator, s *TariffScheme) {
 	_, err := time.Parse(dateLayout, s.EffectiveFrom)
 	v.Check(err == nil, "effective_from", "must be a date in YYYY-MM-DD format")
 	v.Check(utf8.RuneCountInString(s.Source) <= 500, "source", "must not be more than 500 characters long")
-	v.Check(!s.StampPerKWh.IsNegative() && s.StampPerKWh.LessThan(maxRate), "stamp_per_kwh", "must be between 0 and 999999.9999")
+	v.Check(!s.StampPerKWh.IsNegative() && s.StampPerKWh.LessThan(MaxRate), "stamp_per_kwh", "must be between 0 and 999999.9999")
 	if s.ZeroMonthFee != nil {
-		v.Check(!s.ZeroMonthFee.IsNegative() && s.ZeroMonthFee.LessThan(maxKWhBound), "zero_month_fee", "must be between 0 and 99999999.99")
+		v.Check(!s.ZeroMonthFee.IsNegative() && s.ZeroMonthFee.LessThan(MaxAmount), "zero_month_fee", "must be between 0 and 99999999.99")
 	}
 }
 
@@ -189,9 +191,9 @@ func ValidateTariffGroups(v *validator.Validator, groups []TariffGroup) {
 			v.AddError("groups", "only the last group may have no upper bound (to_kwh null)")
 		case g.ToKWh != nil && i == len(groups)-1:
 			v.AddError("groups", "the last group must have no upper bound (to_kwh null)")
-		case g.ToKWh != nil && (!g.ToKWh.GreaterThan(g.FromKWh) || g.ToKWh.GreaterThanOrEqual(maxKWhBound)):
+		case g.ToKWh != nil && (!g.ToKWh.GreaterThan(g.FromKWh) || g.ToKWh.GreaterThanOrEqual(MaxAmount)):
 			v.AddError("groups", "to_kwh must be greater than from_kwh and below 100000000")
-		case g.MonthlyFee.IsNegative() || g.MonthlyFee.GreaterThanOrEqual(maxKWhBound):
+		case g.MonthlyFee.IsNegative() || g.MonthlyFee.GreaterThanOrEqual(MaxAmount):
 			v.AddError("groups", "monthly_fee must be between 0 and 99999999.99")
 		}
 		if !v.Valid() {
@@ -225,15 +227,15 @@ func ValidateTariffTiers(v *validator.Validator, tiers []TariffTier) {
 			v.AddError("tiers", "the first tier must start at 0 kWh")
 		case i > 0 && (tiers[i-1].ToKWh == nil || !t.FromKWh.Equal(*tiers[i-1].ToKWh)):
 			v.AddError("tiers", "each tier must start where the previous one ends")
-		case t.FromKWh.IsNegative() || t.FromKWh.GreaterThanOrEqual(maxKWhBound):
+		case t.FromKWh.IsNegative() || t.FromKWh.GreaterThanOrEqual(MaxAmount):
 			v.AddError("tiers", "from_kwh must be between 0 and 99999999.99")
 		case t.ToKWh == nil && i != len(tiers)-1:
 			v.AddError("tiers", "only the last tier may have no upper bound (to_kwh null)")
 		case t.ToKWh != nil && i == len(tiers)-1:
 			v.AddError("tiers", "the last tier must have no upper bound (to_kwh null)")
-		case t.ToKWh != nil && (!t.ToKWh.GreaterThan(t.FromKWh) || t.ToKWh.GreaterThanOrEqual(maxKWhBound)):
+		case t.ToKWh != nil && (!t.ToKWh.GreaterThan(t.FromKWh) || t.ToKWh.GreaterThanOrEqual(MaxAmount)):
 			v.AddError("tiers", "to_kwh must be greater than from_kwh and below 100000000")
-		case t.RatePerKWh.IsNegative() || t.RatePerKWh.GreaterThanOrEqual(maxRate):
+		case t.RatePerKWh.IsNegative() || t.RatePerKWh.GreaterThanOrEqual(MaxRate):
 			v.AddError("tiers", "rate_per_kwh must be between 0 and 999999.9999")
 		}
 		if !v.Valid() {
@@ -482,60 +484,48 @@ func (m TariffSchemesModel) tiersFor(ctx context.Context, schemeIDs []int64) (ma
 	return result, rows.Err()
 }
 
+// Update saves the scheme's details (not its rates) if its version still
+// matches; otherwise it returns ErrEditConflict.
 func (m TariffSchemesModel) Update(ctx context.Context, s *TariffScheme) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	return updateScheme(ctx, m.DB, s)
+}
+
+// execQuerier is what *sql.DB and *sql.Tx have in common.
+type execQuerier interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func updateScheme(ctx context.Context, db execQuerier, s *TariffScheme) error {
 	query := `UPDATE tariff_schemes
 	SET title = $1, currency = $2, effective_from = $3, source = $4, stamp_per_kwh = $5, zero_month_fee = $6, version = version + 1
 	WHERE id = $7 AND version = $8
 	RETURNING version`
-
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-
-	err := m.DB.QueryRowContext(ctx, query, s.Title, s.Currency, s.EffectiveFrom, s.Source, s.StampPerKWh, s.ZeroMonthFee, s.ID, s.Version).Scan(&s.Version)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrEditConflict
-		}
-		return err
+	err := db.QueryRowContext(ctx, query, s.Title, s.Currency, s.EffectiveFrom, s.Source, s.StampPerKWh, s.ZeroMonthFee, s.ID, s.Version).
+		Scan(&s.Version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrEditConflict
 	}
-	return nil
+	return err
 }
 
 // ReplaceTiers swaps the whole tier set of a scheme in one transaction.
 func (m TariffSchemesModel) ReplaceTiers(ctx context.Context, schemeID int64, tiers []TariffTier) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-
-	tx, err := m.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	var id int64
-	err = tx.QueryRowContext(ctx, `SELECT id FROM tariff_schemes WHERE id = $1 FOR UPDATE`, schemeID).Scan(&id)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrRecordNotFound
-		}
-		return err
-	}
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM tariff_tiers WHERE scheme_id = $1`, schemeID); err != nil {
-		return err
-	}
-	if err := insertTiers(ctx, tx, schemeID, tiers); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE tariff_schemes SET version = version + 1 WHERE id = $1`, schemeID); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return m.ReplaceRates(ctx, schemeID, &tiers, nil)
 }
 
 // ReplaceGroups swaps the whole group set of a scheme in one transaction.
 // An empty set turns the scheme back into a plain progressive one.
 func (m TariffSchemesModel) ReplaceGroups(ctx context.Context, schemeID int64, groups []TariffGroup) error {
+	return m.ReplaceRates(ctx, schemeID, nil, &groups)
+}
+
+// ReplaceRates swaps a scheme's tiers, groups or both in one transaction;
+// a nil argument leaves that set as it is. It returns ErrRecordNotFound
+// when the scheme doesn't exist.
+func (m TariffSchemesModel) ReplaceRates(ctx context.Context, schemeID int64, tiers *[]TariffTier, groups *[]TariffGroup) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
@@ -545,24 +535,62 @@ func (m TariffSchemesModel) ReplaceGroups(ctx context.Context, schemeID int64, g
 	}
 	defer tx.Rollback()
 
-	var id int64
-	err = tx.QueryRowContext(ctx, `SELECT id FROM tariff_schemes WHERE id = $1 FOR UPDATE`, schemeID).Scan(&id)
+	// Bumping the version first also locks the row and tells us it exists.
+	var version int
+	err = tx.QueryRowContext(ctx, `UPDATE tariff_schemes SET version = version + 1 WHERE id = $1 RETURNING version`, schemeID).
+		Scan(&version)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrRecordNotFound
 		}
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM tariff_groups WHERE scheme_id = $1`, schemeID); err != nil {
-		return err
-	}
-	if err := insertGroups(ctx, tx, schemeID, groups); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE tariff_schemes SET version = version + 1 WHERE id = $1`, schemeID); err != nil {
+	if err := replaceRatesTx(ctx, tx, schemeID, tiers, groups); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// UpdateWithRates saves the scheme's details (if its version matches, like
+// Update) together with its whole tier and group sets, in one transaction.
+func (m TariffSchemesModel) UpdateWithRates(ctx context.Context, s *TariffScheme) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	tx, err := m.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if err := updateScheme(ctx, tx, s); err != nil {
+		return err
+	}
+	if err := replaceRatesTx(ctx, tx, s.ID, &s.Tiers, &s.Groups); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func replaceRatesTx(ctx context.Context, tx *sql.Tx, schemeID int64, tiers *[]TariffTier, groups *[]TariffGroup) error {
+	if tiers != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM tariff_tiers WHERE scheme_id = $1`, schemeID); err != nil {
+			return err
+		}
+		if err := insertTiers(ctx, tx, schemeID, *tiers); err != nil {
+			return err
+		}
+	}
+	if groups != nil {
+		// tariff_group_tiers rows go with their group (ON DELETE CASCADE).
+		if _, err := tx.ExecContext(ctx, `DELETE FROM tariff_groups WHERE scheme_id = $1`, schemeID); err != nil {
+			return err
+		}
+		if err := insertGroups(ctx, tx, schemeID, *groups); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // GetByTitle returns the scheme with this exact title.
@@ -603,13 +631,4 @@ func (m TariffSchemesModel) Delete(ctx context.Context, id int64) error {
 		return ErrRecordNotFound
 	}
 	return nil
-}
-
-// Exists reports whether a scheme with this id exists.
-func (m TariffSchemesModel) Exists(ctx context.Context, id int64) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	var exists bool
-	err := m.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tariff_schemes WHERE id = $1)`, id).Scan(&exists)
-	return exists, err
 }

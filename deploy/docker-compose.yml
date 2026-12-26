@@ -1,0 +1,129 @@
+# Renewable Buddy public demo: the API, its database, the web app, the admin
+# dashboard, a device simulator streaming live readings, and Caddy for HTTPS.
+# See README.md in this folder. Run from this folder:
+#
+#   cp .env.example .env   # then fill it in
+#   docker compose up -d --build
+#
+# The three repositories must sit side by side:
+#   RenewableBuddyServer/  (this one)  RenewablyBuddyWeb/  RenewableBuddyAdmin/
+# (WEB_DIR and ADMIN_DIR in .env point at the other two.)
+#
+# Each site serves its app and, on the same address, the API under /v1 and
+# its docs under /docs, so the browser's sign-in cookie stays on one site.
+
+name: renewablebuddy-demo
+
+x-db-dsn: &db-dsn postgres://renewablebuddy:${DB_PASSWORD:?set DB_PASSWORD in .env}@db:5432/renewablebuddy?sslmode=disable
+
+services:
+  db:
+    image: timescale/timescaledb:2.24.0-pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: renewablebuddy
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      POSTGRES_DB: renewablebuddy
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U renewablebuddy -d renewablebuddy"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  migrate:
+    image: migrate/migrate:v4.18.3
+    volumes:
+      - ../migrations:/migrations:ro
+    command: ["-path=/migrations", "-database=postgres://renewablebuddy:${DB_PASSWORD}@db:5432/renewablebuddy?sslmode=disable", "up"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Catches the API's emails (sign-up, password reset) when no SMTP server is
+  # set in .env. It is not published: nobody outside can read them.
+  mailpit:
+    image: axllent/mailpit:v1.27
+    restart: unless-stopped
+
+  api:
+    build: ..
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      RENEWABLE_BUDDY_DB_DSN: *db-dsn
+      FRONTEND_URL: https://${APP_DOMAIN:?set APP_DOMAIN in .env}
+      TRUSTED_CORS_ORIGINS: https://${APP_DOMAIN} https://${ADMIN_DOMAIN:?set ADMIN_DOMAIN in .env}
+      # Caddy, on the Docker network, adds X-Forwarded-For.
+      TRUSTED_PROXIES: 172.16.0.0/12 192.168.0.0/16 10.0.0.0/8
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USER_NAME: ${SMTP_USER_NAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_SENDER: ${SMTP_SENDER:-Renewable Buddy <no-reply@renewablebuddy.local>}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build:
+      context: ${WEB_DIR:-../../RenewablyBuddyWeb}
+      args:
+        NEXT_PUBLIC_API_URL: /v1
+        NEXT_PUBLIC_DEMO_EMAIL: ${DEMO_EMAIL:?set DEMO_EMAIL in .env}
+        NEXT_PUBLIC_DEMO_PASSWORD: ${DEMO_PASSWORD:?set DEMO_PASSWORD in .env}
+    restart: unless-stopped
+
+  admin:
+    build:
+      context: ${ADMIN_DIR:-../../RenewableBuddyAdmin}
+      args:
+        NEXT_PUBLIC_API_URL: /v1
+    restart: unless-stopped
+
+  # Builds the demo account (example projects, months of history), makes it
+  # read-only, then streams two devices live. It rebuilds the demo each time
+  # it starts, and restarts if the API is briefly unreachable.
+  simulator:
+    build:
+      context: ..
+      target: simulator
+    restart: unless-stopped
+    command:
+      - -demo
+      - -demo-admin=false
+      - -demo-read-only
+      - -mailpit=none
+      - -api=http://api:4000/v1
+      - -web=https://${APP_DOMAIN}
+    environment:
+      SIM_EMAIL: ${DEMO_EMAIL}
+      SIM_PASSWORD: ${DEMO_PASSWORD}
+      SIM_DB_DSN: *db-dsn
+    depends_on:
+      - api
+
+  caddy:
+    image: caddy:2.10
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN}
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - api
+      - web
+      - admin
+
+volumes:
+  db-data:
+  caddy-data:
+  caddy-config:

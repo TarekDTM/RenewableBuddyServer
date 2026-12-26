@@ -70,6 +70,32 @@ func (d *devDB) refresh(from time.Time) error {
 }
 
 // grant gives the user a permission such as tariffs:write.
+// activate marks an account activated, for -mailpit none.
+func (d *devDB) activate(email string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := d.db.ExecContext(ctx, `UPDATE users SET activated = true WHERE email = $1`, email)
+	return err
+}
+
+// revoke takes a permission away from an account.
+func (d *devDB) revoke(email, code string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := d.db.ExecContext(ctx, `DELETE FROM user_permissions up
+		USING users u, permissions p
+		WHERE up.user_id = u.id AND up.permission_id = p.id AND u.email = $1 AND p.code = $2`, email, code)
+	return err
+}
+
+// setReadOnly locks or unlocks an account (users.read_only).
+func (d *devDB) setReadOnly(email string, readOnly bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := d.db.ExecContext(ctx, `UPDATE users SET read_only = $2 WHERE email = $1`, email, readOnly)
+	return err
+}
+
 func (d *devDB) grant(email, code string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

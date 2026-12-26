@@ -343,3 +343,40 @@ func TestAdminNeedsPermission(t *testing.T) {
 	}
 	e.want(e.do(nil, "GET", "/v1/admin/stats", nil, nil), 401, "admin stats signed out")
 }
+
+func TestReadOnlyAccount(t *testing.T) {
+	e := newTestEnv(t)
+	email, password := e.user()
+	r := e.do(nil, "POST", "/v1/tokens/authentication", map[string]any{"email": email, "password": password}, nil)
+	e.want(r, 201, "sign in")
+	auth := map[string]string{"Authorization": "Bearer " + r.body["data"].(map[string]any)["token"].(string)}
+
+	// A project made before the account became read-only.
+	r = e.do(nil, "POST", "/v1/projects", map[string]any{"title": "Demo roof", "site_type": "residential",
+		"monthly_bill": "500", "flat_electricity_rate": "1.5"}, auth)
+	e.want(r, 201, "create project while writable")
+	path := fmt.Sprintf("/v1/projects/%d", int64(r.body["data"].(map[string]any)["id"].(float64)))
+
+	if _, err := e.app.models.Users.DB.Exec(`UPDATE users SET read_only = true WHERE email = $1`, email); err != nil {
+		t.Fatal(err)
+	}
+
+	r = e.do(nil, "GET", "/v1/users/me", nil, auth)
+	e.want(r, 200, "read the account")
+	if ro, _ := r.body["user"].(map[string]any)["read_only"].(bool); !ro {
+		t.Errorf("users/me read_only = %v, want true", r.body["user"])
+	}
+	e.want(e.do(nil, "GET", path, nil, auth), 200, "read a project")
+	for _, c := range []struct{ method, path string }{
+		{"POST", "/v1/projects"},
+		{"PATCH", path},
+		{"DELETE", path},
+	} {
+		r = e.do(nil, c.method, c.path, map[string]any{"title": "Changed"}, auth)
+		e.want(r, 403, c.method+" "+c.path+" as read-only")
+		if code(r) != "read_only_account" {
+			t.Errorf("%s %s: code = %q, want read_only_account", c.method, c.path, code(r))
+		}
+	}
+	e.want(e.do(nil, "DELETE", "/v1/tokens/authentication", nil, auth), 200, "sign out as read-only")
+}

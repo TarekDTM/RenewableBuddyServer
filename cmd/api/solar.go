@@ -88,8 +88,5 @@ func (app *application) solarEstimate(ctx context.Context, lat, lon float64) ([]
 }
 
 func (app *application) writeSolarEstimate(w http.ResponseWriter, r *http.Request, estimate []byte) {
-	err := app.writeJSON(w, http.StatusOK, envelope{"data": json.RawMessage(estimate)}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": json.RawMessage(estimate)}, nil)
 }

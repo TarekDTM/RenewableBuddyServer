@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"expvar"
 	"fmt"
@@ -29,25 +28,6 @@ func (app *application) recoverPanic(next http.Handler) http.Handler {
 
 		}()
 		next.ServeHTTP(w, r)
-	})
-}
-
-func (app *application) cancelRequest(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-		done := make(chan struct{})
-		go func() {
-			select {
-			case <-ctx.Done():
-				if ctx.Err() == context.Canceled {
-					app.logger.PrintInfo("Request canceled", nil)
-				}
-			case <-done:
-			}
-
-		}()
-		next.ServeHTTP(w, r)
-		close(done)
 	})
 }
 
@@ -163,6 +143,30 @@ func (app *application) authenticate(next http.Handler) http.Handler {
 
 }
 
+// readOnlyAllowed are the requests that change nothing although their
+// method isn't GET: signing out, and pricing a bill with a tariff.
+var readOnlyAllowed = map[string]bool{
+	http.MethodDelete + " /v1/tokens/authentication": true,
+	http.MethodPost + " /v1/tariff-quote":            true,
+}
+
+// blockReadOnly refuses requests that would change data when they come from
+// a read-only account (the public demo). Reading is unaffected, and devices
+// upload with their own key, not as a user.
+func (app *application) blockReadOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+		default:
+			if app.contextGetUser(r).ReadOnly && !readOnlyAllowed[r.Method+" "+r.URL.Path] {
+				app.readOnlyAccountResponse(w, r)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (app *application) requireAuthenticatedUser(next http.HandlerFunc) http.HandlerFunc {
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -267,7 +271,7 @@ func (app *application) enableCORS(next http.Handler) http.Handler {
 func (app *application) metrics(next http.Handler) http.Handler {
 	totalRequestsReceived := expvar.NewInt("total_requests_received")
 	totalResponsesSent := expvar.NewInt("total_responses_sent")
-	totalProcessingTimeMicroseconds := expvar.NewInt("total_processing_time_microSeconds")
+	totalProcessingTimeMicroseconds := expvar.NewInt("total_processing_time_microseconds")
 	totalResponsesSentByStatus := expvar.NewMap("total_responses_sent_by_status")
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -110,6 +110,12 @@ address that isn't a trusted proxy. Without it, every request would appear to co
 `default-src 'none'` (the API only serves JSON). `/docs` gets a policy that allows Swagger UI's own
 scripts and styles, which the API serves itself. With `-env production`, `Strict-Transport-Security` is added too.
 
+## Public demo
+
+`deploy/` runs a permanent public demo on one server: the API, database, web app, admin
+dashboard, a read-only demo account with devices streaming live, and HTTPS. See
+[deploy/README.md](deploy/README.md).
+
 ## API
 
 **Interactive docs:** with the API running, open http://localhost:4000/docs for Swagger UI. You

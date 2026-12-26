@@ -1,8 +1,11 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+
+	"github.com/TarekDTM/RenewableBuddyServer/internal/data"
 
 	"github.com/TarekDTM/RenewableBuddyServer/internal/validator"
 )
@@ -12,21 +15,13 @@ func (app *application) logError(r *http.Request, err error) {
 		"request_method": r.Method,
 		"request_url":    r.URL.String(),
 	})
-
 }
 
 // errorResponse sends {"error": message, "code": code}. message is the
 // English text (or, for validation failures, a map of field messages);
 // code is a stable identifier clients can word in their own language.
-func (app *application) errorResponse(w http.ResponseWriter, r *http.Request, status int, code string, message interface{}) {
-	env := envelope{"error": message, "code": code}
-
-	err := app.writeJSON(w, status, env, nil)
-	if err != nil {
-		app.logError(r, err)
-		w.WriteHeader(http.StatusInternalServerError)
-		return
-	}
+func (app *application) errorResponse(w http.ResponseWriter, r *http.Request, status int, code string, message any) {
+	app.writeJSON(w, status, envelope{"error": message, "code": code}, nil)
 }
 
 func (app *application) serverErrorResponse(w http.ResponseWriter, r *http.Request, err error) {
@@ -38,6 +33,16 @@ func (app *application) serverErrorResponse(w http.ResponseWriter, r *http.Reque
 func (app *application) notFoundResponse(w http.ResponseWriter, r *http.Request) {
 	message := "the requested resource could not be found"
 	app.errorResponse(w, r, http.StatusNotFound, "not_found", message)
+}
+
+// lookupFailedResponse answers a failed read of one record: 404 when it
+// doesn't exist (data.ErrRecordNotFound), otherwise a server error.
+func (app *application) lookupFailedResponse(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, data.ErrRecordNotFound) {
+		app.notFoundResponse(w, r)
+		return
+	}
+	app.serverErrorResponse(w, r, err)
 }
 func (app *application) invalidCredentialResponse(w http.ResponseWriter, r *http.Request) {
 	message := "invalid authentication credentials"
@@ -67,12 +72,9 @@ func (app *application) badRequestResponse(w http.ResponseWriter, r *http.Reques
 
 // failedValidationResponse sends the field messages under "error" and, under
 // "fields", each one's code and figures (see validator.Describe).
-func (app *application) failedValidationResponse(w http.ResponseWriter, r *http.Request, errors map[string]string) {
-	env := envelope{"error": errors, "code": "validation_failed", "fields": validator.Details(errors)}
-	if err := app.writeJSON(w, http.StatusUnprocessableEntity, env, nil); err != nil {
-		app.logError(r, err)
-		w.WriteHeader(http.StatusInternalServerError)
-	}
+func (app *application) failedValidationResponse(w http.ResponseWriter, r *http.Request, fieldErrors map[string]string) {
+	env := envelope{"error": fieldErrors, "code": "validation_failed", "fields": validator.Details(fieldErrors)}
+	app.writeJSON(w, http.StatusUnprocessableEntity, env, nil)
 }
 
 func (app *application) errEditConflictResponse(w http.ResponseWriter, r *http.Request) {
@@ -88,6 +90,11 @@ func (app *application) rateLimitExceededResponse(w http.ResponseWriter, r *http
 func (app *application) notPermittedResponse(w http.ResponseWriter, r *http.Request) {
 	message := "Your user account doesn't have the necessary permissions to access this resource"
 	app.errorResponse(w, r, http.StatusForbidden, "not_permitted", message)
+}
+
+func (app *application) readOnlyAccountResponse(w http.ResponseWriter, r *http.Request) {
+	message := "this is a read-only demo account: you can look around, but changes are turned off"
+	app.errorResponse(w, r, http.StatusForbidden, "read_only_account", message)
 }
 
 func (app *application) conflictResponse(w http.ResponseWriter, r *http.Request, code, message string) {

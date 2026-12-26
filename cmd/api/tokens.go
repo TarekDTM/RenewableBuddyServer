@@ -62,16 +62,10 @@ func (app *application) createAuthenticationTokenHandler(w http.ResponseWriter, 
 
 	if input.Session == "cookie" {
 		app.setSessionCookie(w, token.Plaintext, token.Expiry)
-		err = app.writeJSON(w, http.StatusCreated, envelope{"data": envelope{"expiry": token.Expiry, "session": "cookie"}}, nil)
-		if err != nil {
-			app.serverErrorResponse(w, r, err)
-		}
+		app.writeJSON(w, http.StatusCreated, envelope{"data": envelope{"expiry": token.Expiry, "session": "cookie"}}, nil)
 		return
 	}
-	err = app.writeJSON(w, http.StatusCreated, envelope{"data": token}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusCreated, envelope{"data": token}, nil)
 }
 
 // deleteAuthenticationTokenHandler signs out: it deletes the token the
@@ -88,10 +82,7 @@ func (app *application) deleteAuthenticationTokenHandler(w http.ResponseWriter, 
 		return
 	}
 	app.clearSessionCookie(w)
-	err := app.writeJSON(w, http.StatusOK, envelope{"message": "signed out"}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"message": "signed out"}, nil)
 }
 
 // createActivationTokenHandler re-sends the activation email. It answers
@@ -136,9 +127,7 @@ func (app *application) createActivationTokenHandler(w http.ResponseWriter, r *h
 	}
 
 	env := envelope{"message": "if that address belongs to an account that is not yet activated, an email with activation instructions is on its way"}
-	if err := app.writeJSON(w, http.StatusAccepted, env, nil); err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusAccepted, env, nil)
 }
 
 // createPasswordResetTokenHandler emails a password reset link. Like the
@@ -182,7 +171,5 @@ func (app *application) createPasswordResetTokenHandler(w http.ResponseWriter, r
 	}
 
 	env := envelope{"message": "if that address belongs to an account, an email with password reset instructions is on its way"}
-	if err := app.writeJSON(w, http.StatusAccepted, env, nil); err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusAccepted, env, nil)
 }
