@@ -91,5 +91,5 @@ func (app *application) routes() http.Handler {
 	// Server metrics are for operators only.
 	router.HandlerFunc(http.MethodGet, "/debug/vars", app.requirePermission("metrics:read", expvar.Handler().ServeHTTP))
 
-	return app.metrics(app.recoverPanic(app.securityHeaders(app.enableCORS(app.cancelRequest(app.rateLimit(app.authenticate(router)))))))
+	return app.metrics(app.recoverPanic(app.securityHeaders(app.enableCORS(app.cancelRequest(app.rateLimit(app.authenticate(app.blockReadOnly(router))))))))
 }

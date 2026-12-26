@@ -163,6 +163,30 @@ func (app *application) authenticate(next http.Handler) http.Handler {
 
 }
 
+// readOnlyAllowed are the requests that change nothing although their
+// method isn't GET: signing out, and pricing a bill with a tariff.
+var readOnlyAllowed = map[string]bool{
+	http.MethodDelete + " /v1/tokens/authentication": true,
+	http.MethodPost + " /v1/tariff-quote":            true,
+}
+
+// blockReadOnly refuses requests that would change data when they come from
+// a read-only account (the public demo). Reading is unaffected, and devices
+// upload with their own key, not as a user.
+func (app *application) blockReadOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+		default:
+			if app.contextGetUser(r).ReadOnly && !readOnlyAllowed[r.Method+" "+r.URL.Path] {
+				app.readOnlyAccountResponse(w, r)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (app *application) requireAuthenticatedUser(next http.HandlerFunc) http.HandlerFunc {
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

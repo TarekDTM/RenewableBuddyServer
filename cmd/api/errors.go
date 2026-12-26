@@ -90,6 +90,11 @@ func (app *application) notPermittedResponse(w http.ResponseWriter, r *http.Requ
 	app.errorResponse(w, r, http.StatusForbidden, "not_permitted", message)
 }
 
+func (app *application) readOnlyAccountResponse(w http.ResponseWriter, r *http.Request) {
+	message := "this is a read-only demo account: you can look around, but changes are turned off"
+	app.errorResponse(w, r, http.StatusForbidden, "read_only_account", message)
+}
+
 func (app *application) conflictResponse(w http.ResponseWriter, r *http.Request, code, message string) {
 	app.errorResponse(w, r, http.StatusConflict, code, message)
 }

@@ -24,7 +24,9 @@ type User struct {
 	Email      string   `json:"email"`
 	Password   Password `json:"-"`
 	Activated  bool     `json:"activated"`
-	Version    int      `json:"version"`
+	// ReadOnly accounts (the public demo) may look but not change anything.
+	ReadOnly bool `json:"read_only"`
+	Version  int  `json:"version"`
 }
 
 func (u *User) IsAnonymous() bool {
@@ -38,7 +40,7 @@ var (
 
 func (m UsersModel) GetByEmail(ctx context.Context, email string) (*User, error) {
 	query := `
-	SELECT id, created_at, name, email, password_hash, activated, version
+	SELECT id, created_at, name, email, password_hash, activated, read_only, version
 	FROM users
 	WHERE email = $1`
 	var user User
@@ -53,6 +55,7 @@ func (m UsersModel) GetByEmail(ctx context.Context, email string) (*User, error)
 		&user.Email,
 		&user.Password.hash,
 		&user.Activated,
+		&user.ReadOnly,
 		&user.Version)
 	if err != nil {
 		switch {
@@ -121,7 +124,7 @@ func (m UsersModel) Update(ctx context.Context, user *User) error {
 }
 func (m UsersModel) GetForToken(ctx context.Context, tokenScope string, tokenPlainText string) (*User, error) {
 	tokenHash := sha256.Sum256([]byte(tokenPlainText))
-	query := `SELECT users.id, users.created_at, users.name, users.email, users.password_hash, users.activated, users.version
+	query := `SELECT users.id, users.created_at, users.name, users.email, users.password_hash, users.activated, users.read_only, users.version
         FROM users
         INNER JOIN tokens
         ON users.id = tokens.user_id
@@ -141,6 +144,7 @@ func (m UsersModel) GetForToken(ctx context.Context, tokenScope string, tokenPla
 		&user.Email,
 		&user.Password.hash,
 		&user.Activated,
+		&user.ReadOnly,
 		&user.Version)
 	if err != nil {
 		switch {

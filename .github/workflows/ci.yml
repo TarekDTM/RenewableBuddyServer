@@ -52,7 +52,7 @@ jobs:
           done
           docker compose logs; exit 1
       - name: Handler tests against the database
-        run: go test -race -run 'Test(Bearer|Cookie|Stale|Validation|Projects|TariffQuote|Admin)' ./cmd/api
+        run: go test -race -run 'Test(Bearer|Cookie|Stale|Validation|Projects|TariffQuote|Admin|ReadOnly)' ./cmd/api
         env:
           TEST_DB_DSN: postgres://renewablebuddy:renewablebuddy@localhost:5433/renewablebuddy?sslmode=disable
       - name: Run every simulator scenario

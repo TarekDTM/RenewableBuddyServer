@@ -1,0 +1,26 @@
+# Caddy gets and renews the HTTPS certificates by itself. APP_DOMAIN and
+# ADMIN_DOMAIN must point at this server (DNS A record) before it starts.
+
+(api) {
+	# The API and its Swagger docs, on the same site as the app.
+	@api path /v1/* /docs /docs/*
+	handle @api {
+		reverse_proxy api:4000
+	}
+}
+
+{$APP_DOMAIN} {
+	encode zstd gzip
+	import api
+	handle {
+		reverse_proxy web:3000
+	}
+}
+
+{$ADMIN_DOMAIN} {
+	encode zstd gzip
+	import api
+	handle {
+		reverse_proxy admin:3001
+	}
+}

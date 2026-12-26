@@ -1148,7 +1148,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Forbidden:
-      description: Account not activated, or missing permission
+      description: Account not activated, missing permission, or a read-only (demo) account trying to change data
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -1179,7 +1179,7 @@ components:
             Stable identifier for clients to word in their own language: server_error, not_found,
             invalid_credentials, invalid_token, authentication_required, inactive_account,
             method_not_allowed, bad_request, edit_conflict, rate_limited, not_permitted,
-            invalid_device_key, self_delete, tariff_in_use, solar_unavailable
+            invalid_device_key, self_delete, tariff_in_use, solar_unavailable, read_only_account
           example: invalid_credentials
     ValidationError:
       type: object
@@ -1224,6 +1224,9 @@ components:
         name: { type: string }
         email: { type: string, format: email }
         activated: { type: boolean }
+        read_only:
+          type: boolean
+          description: A read-only account (the public demo) can sign in and read, but every change is refused with 403 read_only_account.
         version: { type: integer }
     UserEnvelope:
       type: object

@@ -45,7 +45,7 @@ func envOr(key, fallback string) string {
 func main() {
 	api := flag.String("api", envOr("SIM_API_URL", "http://localhost:4000/v1"), "API base URL")
 	web := flag.String("web", envOr("SIM_WEB_URL", "http://localhost:3000"), "web app URL (for links to the projects)")
-	mailpit := flag.String("mailpit", envOr("SIM_MAILPIT_URL", "http://localhost:8025"), "Mailpit URL, to activate a new account")
+	mailpit := flag.String("mailpit", envOr("SIM_MAILPIT_URL", "http://localhost:8025"), `Mailpit URL, to activate a new account; "none" activates it in the database (-db)`)
 	dsn := flag.String("db", envOr("SIM_DB_DSN", devDSN), `DEVELOPMENT database DSN, used to refresh aggregates and grant tariffs:write; "none" to disable`)
 	email := flag.String("email", envOr("SIM_EMAIL", "sim@renewablebuddy.test"), "account the simulator signs in with")
 	password := flag.String("password", envOr("SIM_PASSWORD", "Sim-runner-2026"), "that account's password")
@@ -62,6 +62,8 @@ func main() {
 	demo := flag.Bool("demo", false, "fill the demo account with example projects and history, then stream one device live")
 	history := flag.Bool("history", false, "fill the history account with months of hypothetical history for a family home and a farm (writes to the dev database)")
 	historyMonths := flag.Int("months", 6, "history and demo modes: full months of history before the current month (which is included so far)")
+	demoAdmin := flag.Bool("demo-admin", envOr("SIM_DEMO_ADMIN", "true") == "true", "demo mode: make the demo account an admin (local development; false for a public demo)")
+	demoReadOnly := flag.Bool("demo-read-only", envOr("SIM_DEMO_READ_ONLY", "false") == "true", "demo mode: make the demo account read-only once it is set up (public demo; needs -db)")
 	demoLive := flag.Bool("demo-live", true, "demo mode: keep streaming the first project's inverter afterwards (Ctrl-C to stop)")
 	key := flag.String("key", "", "device mode: stream readings to the device with this key")
 	backfill := flag.Duration("backfill", 0, "device mode: first upload this much history (at most 7 days)")
@@ -121,7 +123,10 @@ func main() {
 				db = nil
 			}
 		}
-		live, err := demoMode(c, db, tz, *seed, *web, *mailpit, e, p, *historyMonths)
+		if db != nil {
+			c.activateInDB = db.activate
+		}
+		live, err := demoMode(c, db, tz, *seed, *web, *mailpit, e, p, *historyMonths, demoOptions{admin: *demoAdmin, readOnly: *demoReadOnly})
 		if err != nil {
 			fail("%v", err)
 		}
