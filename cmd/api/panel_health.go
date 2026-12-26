@@ -97,7 +97,5 @@ func (app *application) projectHealthHandler(w http.ResponseWriter, r *http.Requ
 	}
 
 	report := health.Check(in)
-	if err := app.writeJSON(w, http.StatusOK, envelope{"data": report}, nil); err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": report}, nil)
 }

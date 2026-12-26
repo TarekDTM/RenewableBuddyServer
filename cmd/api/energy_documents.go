@@ -39,13 +39,7 @@ func (app *application) createEnergyDocumentHandler(w http.ResponseWriter, r *ht
 		app.serverErrorResponse(w, r, err)
 		return
 	}
-	headers := make(http.Header)
-	headers.Set("Location", fmt.Sprintf("/v1/energy-documents/%d", eDoc.ID))
-	err = app.writeJSON(w, http.StatusCreated, envelope{"data": eDoc}, headers)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-		return
-	}
+	app.writeCreated(w, fmt.Sprintf("/v1/energy-documents/%d", eDoc.ID), envelope{"data": eDoc})
 }
 func (app *application) showEnergyDocumentHandler(w http.ResponseWriter, r *http.Request) {
 	id, err := app.readIDParam(r)
@@ -56,23 +50,14 @@ func (app *application) showEnergyDocumentHandler(w http.ResponseWriter, r *http
 	edoc, err := app.models.Edocs.Get(r.Context(), id)
 
 	if err != nil {
-		switch {
-		case errors.Is(err, data.ErrRecordNotFound):
-			app.notFoundResponse(w, r)
-		default:
-			app.serverErrorResponse(w, r, err)
-		}
+		app.lookupFailedResponse(w, r, err)
 		return
 	}
 
-	err = app.writeJSON(w, http.StatusOK, envelope{"data": edoc}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-		return
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": edoc}, nil)
 }
 
-func (app *application) listEnergyDocuments(w http.ResponseWriter, r *http.Request) {
+func (app *application) listEnergyDocumentsHandler(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Title string
 		data.Filters
@@ -96,13 +81,10 @@ func (app *application) listEnergyDocuments(w http.ResponseWriter, r *http.Reque
 		app.serverErrorResponse(w, r, err)
 		return
 	}
-	err = app.writeJSON(w, http.StatusOK, envelope{"data": edocs, "metadata": metaData}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": edocs, "metadata": metaData}, nil)
 }
 
-func (app *application) updateEnergyDocument(w http.ResponseWriter, r *http.Request) {
+func (app *application) updateEnergyDocumentHandler(w http.ResponseWriter, r *http.Request) {
 	id, err := app.readIDParam(r)
 	if err != nil {
 		app.notFoundResponse(w, r)
@@ -111,12 +93,7 @@ func (app *application) updateEnergyDocument(w http.ResponseWriter, r *http.Requ
 	edoc, err := app.models.Edocs.Get(r.Context(), id)
 
 	if err != nil {
-		switch {
-		case errors.Is(err, data.ErrRecordNotFound):
-			app.notFoundResponse(w, r)
-		default:
-			app.serverErrorResponse(w, r, err)
-		}
+		app.lookupFailedResponse(w, r, err)
 		return
 	}
 
@@ -160,13 +137,10 @@ func (app *application) updateEnergyDocument(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	err = app.writeJSON(w, http.StatusOK, envelope{"data": edoc}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": edoc}, nil)
 }
 
-func (app *application) deleteEnergyDocument(w http.ResponseWriter, r *http.Request) {
+func (app *application) deleteEnergyDocumentHandler(w http.ResponseWriter, r *http.Request) {
 	id, err := app.readIDParam(r)
 
 	if err != nil {
@@ -176,17 +150,9 @@ func (app *application) deleteEnergyDocument(w http.ResponseWriter, r *http.Requ
 	err = app.models.Edocs.Delete(r.Context(), id)
 
 	if err != nil {
-		switch {
-		case errors.Is(err, data.ErrRecordNotFound):
-			app.notFoundResponse(w, r)
-		default:
-			app.serverErrorResponse(w, r, err)
-		}
+		app.lookupFailedResponse(w, r, err)
 		return
 	}
-	err = app.writeJSON(w, http.StatusOK, envelope{"message": "energy document deleted successfully"}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"message": "energy document deleted successfully"}, nil)
 
 }

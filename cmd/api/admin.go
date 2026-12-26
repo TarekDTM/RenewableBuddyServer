@@ -26,9 +26,7 @@ func (app *application) adminStatsHandler(w http.ResponseWriter, r *http.Request
 		app.serverErrorResponse(w, r, err)
 		return
 	}
-	if err := app.writeJSON(w, http.StatusOK, envelope{"data": stats}, nil); err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": stats}, nil)
 }
 
 func (app *application) adminListUsersHandler(w http.ResponseWriter, r *http.Request) {
@@ -49,9 +47,7 @@ func (app *application) adminListUsersHandler(w http.ResponseWriter, r *http.Req
 		app.serverErrorResponse(w, r, err)
 		return
 	}
-	if err := app.writeJSON(w, http.StatusOK, envelope{"data": users, "metadata": meta}, nil); err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": users, "metadata": meta}, nil)
 }
 
 func (app *application) adminUserOr404(w http.ResponseWriter, r *http.Request) (*data.AdminUser, bool) {
@@ -62,11 +58,7 @@ func (app *application) adminUserOr404(w http.ResponseWriter, r *http.Request) (
 	}
 	u, err := app.models.Admin.GetUser(r.Context(), id)
 	if err != nil {
-		if errors.Is(err, data.ErrRecordNotFound) {
-			app.notFoundResponse(w, r)
-		} else {
-			app.serverErrorResponse(w, r, err)
-		}
+		app.lookupFailedResponse(w, r, err)
 		return nil, false
 	}
 	return u, true
@@ -77,9 +69,7 @@ func (app *application) adminShowUserHandler(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	if err := app.writeJSON(w, http.StatusOK, envelope{"data": u}, nil); err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": u}, nil)
 }
 
 // adminUpdateUserHandler renames a user or changes whether they're activated.
@@ -124,9 +114,7 @@ func (app *application) adminUpdateUserHandler(w http.ResponseWriter, r *http.Re
 		}
 		return
 	}
-	if err := app.writeJSON(w, http.StatusOK, envelope{"data": u}, nil); err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": u}, nil)
 }
 
 func (app *application) adminDeleteUserHandler(w http.ResponseWriter, r *http.Request) {
@@ -140,16 +128,10 @@ func (app *application) adminDeleteUserHandler(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if err := app.models.Admin.DeleteUser(r.Context(), id); err != nil {
-		if errors.Is(err, data.ErrRecordNotFound) {
-			app.notFoundResponse(w, r)
-		} else {
-			app.serverErrorResponse(w, r, err)
-		}
+		app.lookupFailedResponse(w, r, err)
 		return
 	}
-	if err := app.writeJSON(w, http.StatusOK, envelope{"message": "user deleted successfully"}, nil); err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"message": "user deleted successfully"}, nil)
 }
 
 func (app *application) adminSetPermissionsHandler(w http.ResponseWriter, r *http.Request) {
@@ -187,9 +169,7 @@ func (app *application) adminSetPermissionsHandler(w http.ResponseWriter, r *htt
 		app.serverErrorResponse(w, r, err)
 		return
 	}
-	if err := app.writeJSON(w, http.StatusOK, envelope{"data": u}, nil); err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": u}, nil)
 }
 
 func (app *application) adminListPermissionsHandler(w http.ResponseWriter, r *http.Request) {
@@ -198,9 +178,7 @@ func (app *application) adminListPermissionsHandler(w http.ResponseWriter, r *ht
 		app.serverErrorResponse(w, r, err)
 		return
 	}
-	if err := app.writeJSON(w, http.StatusOK, envelope{"data": codes, "admin_set": adminPermissionSet}, nil); err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": codes, "admin_set": adminPermissionSet}, nil)
 }
 
 func (app *application) adminListProjectsHandler(w http.ResponseWriter, r *http.Request) {
@@ -222,9 +200,7 @@ func (app *application) adminListProjectsHandler(w http.ResponseWriter, r *http.
 		app.serverErrorResponse(w, r, err)
 		return
 	}
-	if err := app.writeJSON(w, http.StatusOK, envelope{"data": projects, "metadata": meta}, nil); err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": projects, "metadata": meta}, nil)
 }
 
 func (app *application) adminDeleteProjectHandler(w http.ResponseWriter, r *http.Request) {
@@ -234,16 +210,10 @@ func (app *application) adminDeleteProjectHandler(w http.ResponseWriter, r *http
 		return
 	}
 	if err := app.models.Admin.DeleteProject(r.Context(), id); err != nil {
-		if errors.Is(err, data.ErrRecordNotFound) {
-			app.notFoundResponse(w, r)
-		} else {
-			app.serverErrorResponse(w, r, err)
-		}
+		app.lookupFailedResponse(w, r, err)
 		return
 	}
-	if err := app.writeJSON(w, http.StatusOK, envelope{"message": "project deleted successfully"}, nil); err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"message": "project deleted successfully"}, nil)
 }
 
 // adminSeedTariffsHandler adds Egypt's official tariff schemes. A scheme
@@ -280,11 +250,9 @@ func (app *application) adminSeedTariffsHandler(w http.ResponseWriter, r *http.R
 			existing.Currency = official.Currency
 			existing.StampPerKWh = official.StampPerKWh
 			existing.ZeroMonthFee = official.ZeroMonthFee
-			if err := app.models.TariffSchemes.Update(r.Context(), existing); err != nil {
-				app.serverErrorResponse(w, r, err)
-				return
-			}
-			if err := app.models.TariffSchemes.ReplaceGroups(r.Context(), existing.ID, official.Groups); err != nil {
+			existing.Groups = official.Groups
+			// Details and groups change together or not at all.
+			if err := app.models.TariffSchemes.UpdateWithRates(r.Context(), existing); err != nil {
 				app.serverErrorResponse(w, r, err)
 				return
 			}
@@ -293,7 +261,5 @@ func (app *application) adminSeedTariffsHandler(w http.ResponseWriter, r *http.R
 			result["skipped"] = append(result["skipped"], official.Title)
 		}
 	}
-	if err := app.writeJSON(w, http.StatusOK, envelope{"data": result}, nil); err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": result}, nil)
 }

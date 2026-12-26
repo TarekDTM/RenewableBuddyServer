@@ -151,7 +151,7 @@ func main() {
 	}
 
 	// Init DB
-	db, err := openDP(cfg)
+	db, err := openDB(cfg)
 	if err != nil {
 		logger.PrintFatal(err, nil)
 	}
@@ -182,7 +182,7 @@ func main() {
 		logger.PrintFatal(err, nil)
 	}
 }
-func openDP(cfg config) (*sql.DB, error) {
+func openDB(cfg config) (*sql.DB, error) {
 	db, err := sql.Open("postgres", cfg.db.dsn)
 
 	if err != nil {

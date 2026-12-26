@@ -15,66 +15,74 @@ import (
 	"github.com/julienschmidt/httprouter"
 )
 
-type envelope map[string]interface{}
+// envelope is the top-level object of every JSON response.
+type envelope map[string]any
 
-func (app *application) readJSON(w http.ResponseWriter, r *http.Request, dst interface{}) error {
-	maxBytes := 1_048_576
+// maxBodyBytes caps the size of a JSON request body.
+const maxBodyBytes = 1 << 20
 
-	r.Body = http.MaxBytesReader(w, r.Body, int64(maxBytes))
+// readJSON decodes a single JSON object from the request body into dst and
+// turns decoding failures into messages that are safe to show the client.
+func (app *application) readJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 
-	err := dec.Decode(dst)
-	if err != nil {
+	if err := dec.Decode(dst); err != nil {
 		var syntaxError *json.SyntaxError
 		var unmarshalTypeError *json.UnmarshalTypeError
+		var maxBytesError *http.MaxBytesError
 		var invalidUnmarshalError *json.InvalidUnmarshalError
 
 		switch {
 		case errors.As(err, &syntaxError):
 			return fmt.Errorf("body contains badly-formed JSON (at character %d)", syntaxError.Offset)
-
 		case errors.Is(err, io.ErrUnexpectedEOF):
-			return errors.New("body contains badly form JSON")
+			return errors.New("body contains badly-formed JSON")
 		case errors.As(err, &unmarshalTypeError):
 			if unmarshalTypeError.Field != "" {
 				return fmt.Errorf("body contains incorrect JSON type for field %q", unmarshalTypeError.Field)
 			}
 			return fmt.Errorf("body contains badly-formed JSON (at character %d)", unmarshalTypeError.Offset)
-
 		case errors.Is(err, io.EOF):
 			return errors.New("body must not be empty")
 		case strings.HasPrefix(err.Error(), "json: unknown field "):
+			// encoding/json has no typed error for this case.
 			fieldName := strings.TrimPrefix(err.Error(), "json: unknown field ")
 			return fmt.Errorf("body contains unknown key %s", fieldName)
-
-		case err.Error() == "http: request body too large":
-			return fmt.Errorf("body must not be larger than %d bytes", maxBytes)
+		case errors.As(err, &maxBytesError):
+			return fmt.Errorf("body must not be larger than %d bytes", maxBytesError.Limit)
 		case errors.As(err, &invalidUnmarshalError):
+			// dst isn't a non-nil pointer: a bug in the handler, not the request.
 			panic(err)
-
 		default:
 			return err
 		}
-
-	}
-	err = dec.Decode(&struct{}{})
-	if err != io.EOF {
-		return errors.New("body must only contain a single JSON")
 	}
 
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return errors.New("body must only contain a single JSON value")
+	}
 	return nil
-
 }
 
-func (app *application) writeJSON(w http.ResponseWriter, status int, data interface{}, headers http.Header) error {
-
-	js, err := json.MarshalIndent(data, "", "\t")
+// writeJSON sends data as the JSON response body. Encoding can only fail
+// on a programming error (an unencodable value); it then logs that and
+// sends a bare 500 instead, so callers have nothing to handle.
+// Responses are indented in development only, to keep them small elsewhere.
+func (app *application) writeJSON(w http.ResponseWriter, status int, data any, headers http.Header) {
+	var js []byte
+	var err error
+	if app.config.env == "development" {
+		js, err = json.MarshalIndent(data, "", "\t")
+	} else {
+		js, err = json.Marshal(data)
+	}
 	if err != nil {
 		app.logger.PrintError(err, nil)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-		return err
+		return
 	}
 	js = append(js, '\n')
 
@@ -84,8 +92,13 @@ func (app *application) writeJSON(w http.ResponseWriter, status int, data interf
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	w.Write(js)
+}
 
-	return nil
+// writeCreated sends a 201 with a Location header pointing at the new resource.
+func (app *application) writeCreated(w http.ResponseWriter, location string, data any) {
+	headers := make(http.Header)
+	headers.Set("Location", location)
+	app.writeJSON(w, http.StatusCreated, data, headers)
 }
 
 func (app *application) readIDParam(r *http.Request) (int64, error) {

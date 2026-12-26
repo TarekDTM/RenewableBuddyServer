@@ -47,7 +47,7 @@ paths:
                 type: object
                 properties:
                   status: { type: string, example: available }
-                  SystemInfo:
+                  system_info:
                     type: object
                     properties:
                       environment: { type: string, example: development }
@@ -455,6 +455,40 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/tariff-schemes/{id}/rates:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    put:
+      tags: [Tariff schemes]
+      summary: Replace a scheme's tiers, groups or both
+      description: |
+        Needs `tariffs:write`. Replaces the lists that are sent in one transaction and leaves
+        a list that isn't sent as it is, so switching a scheme between tiers and groups can't
+        leave it half changed. The rules for each list are those of `PUT /tiers` and
+        `PUT /groups`, which are this endpoint with one list.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tiers:
+                  type: array
+                  items: { $ref: "#/components/schemas/TariffTier" }
+                groups:
+                  type: array
+                  items: { $ref: "#/components/schemas/TariffGroup" }
+      responses:
+        "200":
+          description: The scheme with its new rates
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TariffSchemeEnvelope" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
 
   /v1/tariff-schemes/{id}/tiers:
     parameters:

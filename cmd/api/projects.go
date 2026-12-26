@@ -22,30 +22,10 @@ func (app *application) loadProject(w http.ResponseWriter, r *http.Request) (*da
 	user := app.contextGetUser(r)
 	project, err := app.models.Projects.Get(r.Context(), id, user.ID)
 	if err != nil {
-		switch {
-		case errors.Is(err, data.ErrRecordNotFound):
-			app.notFoundResponse(w, r)
-		default:
-			app.serverErrorResponse(w, r, err)
-		}
+		app.lookupFailedResponse(w, r, err)
 		return nil, false
 	}
 	return project, true
-}
-
-// checkTariffScheme adds a validation error if the project points at a
-// tariff scheme that does not exist. It returns false on a server error.
-func (app *application) checkTariffScheme(w http.ResponseWriter, r *http.Request, v *validator.Validator, p *data.Project) bool {
-	if p.TariffSchemeID == nil || *p.TariffSchemeID < 1 {
-		return true
-	}
-	exists, err := app.models.TariffSchemes.Exists(r.Context(), *p.TariffSchemeID)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-		return false
-	}
-	v.Check(exists, "tariff_scheme_id", "does not exist")
-	return true
 }
 
 func (app *application) createProjectHandler(w http.ResponseWriter, r *http.Request) {
@@ -88,9 +68,6 @@ func (app *application) createProjectHandler(w http.ResponseWriter, r *http.Requ
 		project.MonthlyBill = *input.MonthlyBill
 	}
 	data.ValidateProject(v, project)
-	if !app.checkTariffScheme(w, r, v, project) {
-		return
-	}
 	if !v.Valid() {
 		app.failedValidationResponse(w, r, v.Errors)
 		return
@@ -108,12 +85,7 @@ func (app *application) createProjectHandler(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	headers := make(http.Header)
-	headers.Set("Location", fmt.Sprintf("/v1/projects/%d", project.ID))
-	err = app.writeJSON(w, http.StatusCreated, envelope{"data": project}, headers)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeCreated(w, fmt.Sprintf("/v1/projects/%d", project.ID), envelope{"data": project})
 }
 
 func (app *application) showProjectHandler(w http.ResponseWriter, r *http.Request) {
@@ -121,10 +93,7 @@ func (app *application) showProjectHandler(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	err := app.writeJSON(w, http.StatusOK, envelope{"data": project}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": project}, nil)
 }
 
 func (app *application) listProjectsHandler(w http.ResponseWriter, r *http.Request) {
@@ -153,10 +122,7 @@ func (app *application) listProjectsHandler(w http.ResponseWriter, r *http.Reque
 		app.serverErrorResponse(w, r, err)
 		return
 	}
-	err = app.writeJSON(w, http.StatusOK, envelope{"data": projects, "metadata": metadata}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": projects, "metadata": metadata}, nil)
 }
 
 func (app *application) updateProjectHandler(w http.ResponseWriter, r *http.Request) {
@@ -219,9 +185,6 @@ func (app *application) updateProjectHandler(w http.ResponseWriter, r *http.Requ
 
 	v := validator.New()
 	data.ValidateProject(v, project)
-	if !app.checkTariffScheme(w, r, v, project) {
-		return
-	}
 	if !v.Valid() {
 		app.failedValidationResponse(w, r, v.Errors)
 		return
@@ -241,10 +204,7 @@ func (app *application) updateProjectHandler(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	err = app.writeJSON(w, http.StatusOK, envelope{"data": project}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": project}, nil)
 }
 
 func (app *application) deleteProjectHandler(w http.ResponseWriter, r *http.Request) {
@@ -256,16 +216,8 @@ func (app *application) deleteProjectHandler(w http.ResponseWriter, r *http.Requ
 	user := app.contextGetUser(r)
 	err = app.models.Projects.Delete(r.Context(), id, user.ID)
 	if err != nil {
-		switch {
-		case errors.Is(err, data.ErrRecordNotFound):
-			app.notFoundResponse(w, r)
-		default:
-			app.serverErrorResponse(w, r, err)
-		}
+		app.lookupFailedResponse(w, r, err)
 		return
 	}
-	err = app.writeJSON(w, http.StatusOK, envelope{"message": "project deleted successfully"}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"message": "project deleted successfully"}, nil)
 }

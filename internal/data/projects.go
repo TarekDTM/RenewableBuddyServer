@@ -62,7 +62,7 @@ func ValidateProject(v *validator.Validator, p *Project) {
 	}
 	if p.FlatElectricityRate != nil {
 		v.Check(p.FlatElectricityRate.GreaterThan(decimal.Zero), "flat_electricity_rate", "must be greater than zero")
-		v.Check(p.FlatElectricityRate.LessThan(maxRate), "flat_electricity_rate", "must be below 1000000")
+		v.Check(p.FlatElectricityRate.LessThan(MaxRate), "flat_electricity_rate", "must be below 1000000")
 	}
 
 	v.Check((p.Latitude == nil) == (p.Longitude == nil), "location", "latitude and longitude must be given together")

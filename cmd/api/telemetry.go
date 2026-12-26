@@ -68,13 +68,10 @@ func (app *application) ingestTelemetryHandler(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	err = app.writeJSON(w, http.StatusOK, envelope{
+	app.writeJSON(w, http.StatusOK, envelope{
 		"stored":  stored,
 		"skipped": int64(len(input.Readings)) - stored, // already-sent timestamps
 	}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
 }
 
 // readTimeRange reads optional RFC 3339 "from" and "to" query parameters.
@@ -135,15 +132,12 @@ func (app *application) projectTelemetryHandler(w http.ResponseWriter, r *http.R
 		app.serverErrorResponse(w, r, err)
 		return
 	}
-	err = app.writeJSON(w, http.StatusOK, envelope{
+	app.writeJSON(w, http.StatusOK, envelope{
 		"data":       points,
 		"resolution": resolution,
 		"from":       from,
 		"to":         to,
 	}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
 }
 
 func (app *application) latestTelemetryHandler(w http.ResponseWriter, r *http.Request) {
@@ -156,10 +150,7 @@ func (app *application) latestTelemetryHandler(w http.ResponseWriter, r *http.Re
 		app.serverErrorResponse(w, r, err)
 		return
 	}
-	err = app.writeJSON(w, http.StatusOK, envelope{"data": readings}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": readings}, nil)
 }
 
 type monthlySavings struct {
@@ -324,8 +315,5 @@ func (app *application) projectSavingsHandler(w http.ResponseWriter, r *http.Req
 	if warning != "" {
 		result["warning"] = warning
 	}
-	err = app.writeJSON(w, http.StatusOK, envelope{"data": result}, nil)
-	if err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.writeJSON(w, http.StatusOK, envelope{"data": result}, nil)
 }
